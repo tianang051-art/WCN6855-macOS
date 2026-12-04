@@ -1,0 +1,191 @@
+name: Build kexts
+
+# One tree, four kexts, one place to download them.
+#
+#   AirportWCN6855.kext    native Wi-Fi through IO80211Family -- the supported path
+#   BluetoothWCN6855.kext  USB firmware loader for the WCN6855 Bluetooth radio
+#   BlueToolFixup.kext     Continuity-patched Lilu plug-in (needs full Xcode)
+#   IntelBTPatcher.kext    Continuity-patched Lilu plug-in (needs full Xcode)
+#
+# QwzMac.kext, the Ethernet-style product, is compiled too: it shares the whole
+# 802.11 stack, and letting it rot behind an unbuilt configuration is how it went
+# red for a week. It is not shipped -- an Airport install has no use for it.
+#
+# Every push to main refreshes the rolling prerelease; pushing a v* tag cuts a
+# real release. Nothing here writes to a local EFI: installing stays a manual
+# step (wifi/scripts/install-efi-wcn6855.sh).
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    # The Wi-Fi kext targets __MAC_26_0 and is x86_64 only, so build it on an
+    # Intel runner with the macOS 26 SDK rather than cross-compiling.
+    runs-on: macos-26-intel
+    outputs:
+      asset: ${{ steps.package.outputs.asset }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch Wi-Fi firmware
+        run: ./wifi/scripts/fetch-firmware.sh
+
+      - name: Build Wi-Fi kexts
+        run: PRODUCT=all ./wifi/build.sh
+
+      - name: Fetch Bluetooth firmware
+        run: ./bluetooth/scripts/fetch-firmware.sh
+
+      - name: Build BluetoothWCN6855.kext
+        run: ./bluetooth/build.sh
+
+      - name: Build Continuity companion kexts
+        run: |
+          bash ./bluetooth/scripts/build-bluetoolfixup.sh
+          bash ./bluetooth/scripts/build-intelbtpatcher.sh
+
+      - name: Package
+        id: package
+        run: |
+          set -euo pipefail
+          WIFI_VERSION=$(cat wifi/VERSION)
+          BT_VERSION=$(cat bluetooth/VERSION)
+          SHA=$(git rev-parse --short HEAD)
+          NAME="WCN6855-${WIFI_VERSION}-bt${BT_VERSION}"
+          STAGE="dist/$NAME"
+          mkdir -p "$STAGE"
+
+          KEXTS="
+            wifi/build/AirportWCN6855.kext
+            bluetooth/build/BluetoothWCN6855.kext
+            bluetooth/build/BlueToolFixup.kext
+            bluetooth/build/IntelBTPatcher.kext
+          "
+          for k in $KEXTS; do
+            [ -d "$k" ] || { echo "STOP: $k was not built"; exit 1; }
+            ditto "$k" "$STAGE/$(basename "$k")"
+          done
+
+          cat > "$STAGE/INSTALL.txt" <<TXT
+          WCN6855 (FastConnect 6900) kexts
+          Built from commit $SHA.
+
+          Contents (all four are needed for Wi-Fi + Bluetooth + Continuity):
+            AirportWCN6855.kext    Wi-Fi, native IO80211Family
+            BluetoothWCN6855.kext  Bluetooth firmware loader
+            BlueToolFixup.kext     Lilu plug-in, Continuity-patched build
+            IntelBTPatcher.kext    Lilu plug-in, Continuity-patched build
+
+          Copy all four into EFI/OC/Kexts, list them in Kernel > Add in config.plist
+          (AirportWCN6855, BluetoothWCN6855, BlueToolFixup, IntelBTPatcher), and keep
+          Lilu.kext loaded: the two plug-ins do nothing without it.
+
+          Boot-args used by the hardware this was verified on (single line):
+          -btlfxboardid itlwm_cc=CN itlwm_he=1 -itlwmwpa3 -btlfxlemask -qcaadv -qwzawdlnative -itlawdlnativeup -itlawdlcoexdata -itlawdlmitx -itlawdlelicit qwzawdlsamechan=2 -itlawdlhideinfra
+
+          Wi-Fi works without any of them; the -itlawdl* and -qcaadv flags are what
+          turn on AWDL / AirDrop and Continuity, and they check the macOS build
+          before activating.
+
+          Security: OpenCore refuses unsigned kexts unless AMFI is relaxed, e.g.
+          amfi_get_out_of_my_way=0x1 amfi=0x80.
+
+          Details, limits and diagnostics: AGENTS.md and README.md in the repository.
+          TXT
+
+          # One release asset, named by version so a rebuild replaces it instead of
+          # piling up a new 4 MB blob per commit.
+          ditto -c -k --sequesterRsrc --keepParent "$STAGE" "dist/$NAME.zip"
+
+          SUM=$(shasum -a 256 "dist/$NAME.zip" | cut -d' ' -f1)
+          {
+            echo "# WCN6855 kexts $WIFI_VERSION / Bluetooth $BT_VERSION"
+            echo
+            echo "Built from \`$SHA\` on $(date -u '+%Y-%m-%d %H:%M UTC')."
+            echo
+            echo "| kext | version | size |"
+            echo "|---|---|---|"
+            for k in $KEXTS; do
+              b=$(basename "$k" .kext)
+              v=$(/usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$k/Contents/Info.plist" 2>/dev/null || echo "-")
+              s=$(find "$k" -type f | xargs stat -f %z 2>/dev/null | awk '{t+=$1} END {print t}')
+              echo "| $b | $v | $(awk -v b="$s" 'BEGIN{printf "%.1f MB", b/1048576}') |"
+            done
+            echo
+            echo "\`dist/$NAME.zip\` — sha256 \`$SUM\`"
+            echo
+            echo "Install notes and boot-args are in \`INSTALL.txt\` inside the zip."
+            echo "Every release carries these four kexts together: a Wi-Fi-only or"
+            echo "Bluetooth-only mix is what makes AirDrop look broken."
+          } > dist/RELEASE-NOTES.md
+
+          # The changelog's Unreleased section is the body's second half, so "what
+          # changed" has one source of truth instead of a notes file per build.
+          UNRELEASED=$(awk '/^## Unreleased/{f=1;next} /^## /{f=0} f' CHANGELOG.md)
+          if [ -n "$UNRELEASED" ]; then
+            { echo; echo "---"; echo; echo "$UNRELEASED"; } >> dist/RELEASE-NOTES.md
+          fi
+
+          echo "asset=$NAME.zip" >> "$GITHUB_OUTPUT"
+          cat dist/RELEASE-NOTES.md
+
+      - name: Upload kexts
+        uses: actions/upload-artifact@v4
+        with:
+          name: kexts
+          if-no-files-found: error
+          path: |
+            dist/*.zip
+            dist/RELEASE-NOTES.md
+
+  release:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: kexts
+          path: dist
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET: ${{ needs.build.outputs.asset }}
+          # A v* tag is a real release; main only ever refreshes the rolling one,
+          # which is marked prerelease so it never takes "Latest" away from a tag.
+          TAG: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'rolling' }}
+          TITLE: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'Rolling build (main)' }}
+        run: |
+          set -euo pipefail
+          flags=()
+          case "$TAG" in rolling) flags+=(--prerelease);; esac
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Assets are replaced, not accumulated: a version bump renames the zip
+            # and the old one has to go, or the page slowly fills with dead builds.
+            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" \
+                --jq '.assets[] | "\(.id) \(.name)"' |
+              while read -r id name; do
+                [ -n "$name" ] || continue
+                echo "removing old asset $name"
+                gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id"
+              done
+            gh release upload "$TAG" "dist/$ASSET" --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file dist/RELEASE-NOTES.md "${flags[@]}"
+          else
+            gh release create "$TAG" "dist/$ASSET" --title "$TITLE" \
+              --notes-file dist/RELEASE-NOTES.md "${flags[@]}"
+          fi
