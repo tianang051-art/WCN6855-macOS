@@ -47,6 +47,7 @@ int qwz_rssisigned = 0, qwz_beaconmeta = 0, qwz_scanprobe = 0, qwz_rssisrc = 0, 
 int qwz_monreap = 0, qwz_hintfix = 1;	/* K2c: debug.qwz.monreap (0 = off = K2b, the stale-slot reaper and the live-slot guard of the capture TX ring), debug.qwz.hintfix (1 = the scan-start hint-BSSID copy goes the right way, 0 = the old swapped copy); see qwz_life.h */
 int qwz_monfmt = 0;		/* K4 (M1): debug.qwz.monfmt, see qwz_life.h */
 int qwz_nativepeerpause = 1;
+int qwz_nativeidlevisit = 1;	/* IV: debug.qwz.nativeidlevisit, sparse idle AWDL visits instead of 50% off-channel time */
 int qwz_moncoexalign = 130;	/* AL (aligned visits): the longest visit timed to a receiver's schedule, ms; 0 = off; read live */
 int qwz_nativeresend = 6, qwz_monrate = 24, qwz_regcc = 1;	/* f2u: debug.qwz.nativeresend, debug.qwz.monrate (24 since f2v: run on hardware 2026-11-15), debug.qwz.regcc, see qwz_life.h */
 int qwz_nativescanrest = 120;	/* f2v (SD): debug.qwz.nativescanrest, see qwz_life.h */
@@ -853,6 +854,8 @@ SYSCTL_INT(_debug_qwz, OID_AUTO, monfmt, CTLFLAG_RW | CTLFLAG_LOCKED,
     &qwz_monfmt, 0, "K4 M1: capture cell user frames with a per-frame tx_params block: 1 = frames under 150 bytes with retry limit 2 and OFDM 12 Mbit/s, 2 = also user DATA frames (retry limit 1 when the frame header says NO_ACK, else 4; rate from the header's rate byte, zero or unknown = OFDM 12); 0 = off (default, tx_params_valid 0); 3 and above act as 2");
 SYSCTL_INT(_debug_qwz, OID_AUTO, nativepeerpause, CTLFLAG_RW | CTLFLAG_LOCKED,
     &qwz_nativepeerpause, 0, "Native AWDL calibrated destination holds: 1 on (default), 0 bypass; does not discard frames or stop observations");
+SYSCTL_INT(_debug_qwz, OID_AUTO, nativeidlevisit, CTLFLAG_RW | CTLFLAG_LOCKED,
+    &qwz_nativeidlevisit, 0, "IV: 1 = with no native AWDL data demand, visit another channel for 64 ms after at least 940 ms on the station channel instead of the continuous 100/100 profile; queued or recent data wakes a visit immediately and restores moncoexdwell/rest plus aligned visits for 1.5 s; 0 = the old fixed profile; read live");
 SYSCTL_PROC(_debug_qwz, OID_AUTO, nativefmt, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     NULL, 0, qwz_sysctl_nativefmt, "I", "Native bulk WMI rate profile disabled after firmware crashes; only 0 is accepted");
 SYSCTL_INT(_debug_qwz, OID_AUTO, rssisigned, CTLFLAG_RW | CTLFLAG_LOCKED,
@@ -1055,6 +1058,7 @@ qwz_sysctl_register(qwz_sysctl_start_fn start, void *arg)
 	sysctl_register_oid(&sysctl__debug_qwz_authfast);
 	sysctl_register_oid(&sysctl__debug_qwz_monfmt);
 	sysctl_register_oid(&sysctl__debug_qwz_nativepeerpause);
+	sysctl_register_oid(&sysctl__debug_qwz_nativeidlevisit);
 	sysctl_register_oid(&sysctl__debug_qwz_nativefmt);
 	sysctl_register_oid(&sysctl__debug_qwz_rssisigned);
 	sysctl_register_oid(&sysctl__debug_qwz_beaconmeta);
@@ -1147,6 +1151,7 @@ qwz_sysctl_unregister(void)
 	sysctl_unregister_oid(&sysctl__debug_qwz_moncoexalign);
 	sysctl_unregister_oid(&sysctl__debug_qwz_authfast);
 	sysctl_unregister_oid(&sysctl__debug_qwz_monfmt);
+	sysctl_unregister_oid(&sysctl__debug_qwz_nativeidlevisit);
 	sysctl_unregister_oid(&sysctl__debug_qwz_nativepeerpause);
 	sysctl_unregister_oid(&sysctl__debug_qwz_nativefmt);
 	sysctl_unregister_oid(&sysctl__debug_qwz_rssisigned);

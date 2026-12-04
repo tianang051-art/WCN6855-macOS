@@ -104,6 +104,7 @@ extern int qwz_moncoex, qwz_moncoexmode, qwz_moncoexpassive, qwz_moncoexfilter, 
 /* K6 (K6-1): debug.qwz.moncoexwbm, default 1, acts only while a coex cell runs (moncoex defaults to 0): the WBM error path hands the cell's peer-less data frames to the capture; read live */
 extern int qwz_moncoexwbm;
 extern int qwz_moncoexdwell, qwz_moncoexrest, qwz_moncoexdwellflags;	/* F2e */
+extern int qwz_nativeidlevisit;	/* IV: sparse idle visits, immediate return to the configured profile on data demand */
 /* F2h: each dwell uses 0xA001..0xAfff, request id 2. Ordinary scans use 0xA000, request id 1. */
 #define QWZ_MON_DWELL_REQ_ID	2	/* the station's scans use 1 */
 int	qwz_mon_dwell_start(struct qwz_softc *, uint32_t freq, int dwell_ms);	/* qwz.c: sends the scan; may sleep for a WMI credit */
@@ -208,6 +209,7 @@ extern int qwz_nativefmt;
 /* Timer-safe scheduler; firmware start/stop work runs on systq, never the timer. */
 void	qwz_mon_native_auto_enable(int enable);
 void	qwz_mon_native_auto_tick(void);
+void	qwz_mon_native_activity(int active);	/* IV: data/queue demand; wakes an idle visit without waiting out its rest */
 const char *qwz_mon_native_auto_state(void);
 int	qwz_mon_native_preferred_channel(void);
 int	qwz_mon_native_set_preferred_channel(int);

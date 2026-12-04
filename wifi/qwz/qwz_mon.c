@@ -2294,6 +2294,56 @@ qwz_mon_dwell_plan(struct qwz_softc *sc, uint64_t now)
 	return 1;
 }
 
+/*
+ * IV (idle visits), debug.qwz.nativeidlevisit (default 1, read live). Until now a coex cell on another channel
+ * visited it for debug.qwz.moncoexdwell ms and rested debug.qwz.moncoexrest ms for as long as the cell ran,
+ * queued data or not: at the 100/100 default the station gave up about half its air time and the driver sent a
+ * WMI scan command every 200 ms even when nothing was waiting for the cell. That is what a long transfer on the
+ * station pays for a Mac that merely keeps AirDrop visible.
+ *
+ * With no native data demand for QWZ_MON_IDLE_HOLD_NS the visits turn sparse: one QWZ_MON_IDLE_DWELL_MS visit
+ * (an AWDL availability window, long enough for one sync frame at the 45 ms idle interval) after at least
+ * QWZ_MON_IDLE_REST_NS on the station channel. Queued, resent or just-transferred data (qwz_mon_native_activity)
+ * restores the configured profile and the aligned visits of qwz_mon_dwell_plan at once, and cuts a pending idle
+ * rest short. Same-channel cells (qwz_mon_home_listen) are unaffected: they cost the station nothing.
+ */
+#define QWZ_MON_IDLE_DWELL_MS	64
+#define QWZ_MON_IDLE_REST_NS	940000000ULL
+#define QWZ_MON_IDLE_HOLD_NS	1500000000ULL
+
+static int
+qwz_mon_idle_now(struct qwz_softc *sc, uint64_t now)
+{
+	const uint64_t last = __atomic_load_n(&sc->mon_native_activity_ns, __ATOMIC_ACQUIRE);
+
+	if (qwz_nativeidlevisit <= 0)
+		return 0;
+	if (last == 0)
+		return 1;			/* never any demand since the cell started */
+	if (now < last)
+		return 0;			/* a clock that went back: keep the full profile */
+	return now - last >= QWZ_MON_IDLE_HOLD_NS;
+}
+
+/* Timer-safe (the AWDL radio timer, no gate): records native data demand and pulls the next visit forward. */
+void
+qwz_mon_native_activity(int active)
+{
+	struct qwz_softc *sc = qwz_mon_sc;
+	uint64_t now;
+
+	if (sc == NULL || !active || !sc->mon_active || !sc->mon_coex)
+		return;
+	now = getnsecuptime();
+	__atomic_store_n(&sc->mon_native_activity_ns, now, __ATOMIC_RELEASE);
+	if (!sc->mon_dwell_inflight && !sc->mon_dwell_submitting &&
+	    sc->mon_dwell_next_ns > now + 20000000ULL) {
+		/* An idle rest is running; the visit this data needs must not wait it out. */
+		sc->mon_dwell_next_ns = now;
+		__atomic_fetch_add(&sc->mon_stats.dwell_wake, 1, __ATOMIC_RELAXED);
+	}
+}
+
 static void
 qwz_mon_reap(void *arg)
 {
@@ -2322,16 +2372,34 @@ qwz_mon_reap(void *arg)
 			sc->mon_dwell_onchannel = 0;
 			sc->mon_stats.dwell_lost++;
 		}
-		/* Home listens also serve discovery when there is no queued data.
-		 * Do not defer them to an individual receiver's channel schedule. */
-		if (home_listen)
-			sc->mon_dwell_plan_ms = 0;
-		if (!sc->mon_dwell_inflight && now >= sc->mon_dwell_next_ns &&
-		    (home_listen || qwz_mon_dwell_plan(sc, now))) {	/* AL */
-			sc->mon_dwell_inflight = 1;
-			sc->mon_dwell_onchannel = 0;
-			sc->mon_dwell_sent_ns = now;
-			task_add(systq, &sc->mon_dwell_task);
+		if (!sc->mon_dwell_inflight && now >= sc->mon_dwell_next_ns) {
+			int start = 0;
+
+			if (home_listen) {
+				/* Home listens also serve discovery when there is no queued data.
+				 * Do not defer them to an individual receiver's channel schedule. */
+				sc->mon_dwell_plan_ms = 0;
+				start = 1;
+			} else if (qwz_mon_idle_now(sc, now)) {	/* IV: nothing wants the cell */
+				/* Sparse, short visits only; a pending idle rest is not put off
+				 * any further, so qwz_mon_dwell_plan is not asked at all here. */
+				sc->mon_dwell_plan_ms = 0;
+				if (sc->mon_dwell_ended_ns == 0 || now < sc->mon_dwell_ended_ns ||
+				    now - sc->mon_dwell_ended_ns >= QWZ_MON_IDLE_REST_NS) {
+					sc->mon_dwell_plan_ms = QWZ_MON_IDLE_DWELL_MS;
+					if (++sc->mon_stats.dwell_idle == 1)
+						printf("qwz: mon: coex: dwell: no native data demand, sparse idle visits (%d ms after %llu ms on the station channel; debug.qwz.nativeidlevisit %d)\n",
+						    QWZ_MON_IDLE_DWELL_MS, (unsigned long long)(QWZ_MON_IDLE_REST_NS / 1000000ULL), qwz_nativeidlevisit);
+					start = 1;
+				}
+			} else
+				start = qwz_mon_dwell_plan(sc, now);	/* AL */
+			if (start) {
+				sc->mon_dwell_inflight = 1;
+				sc->mon_dwell_onchannel = 0;
+				sc->mon_dwell_sent_ns = now;
+				task_add(systq, &sc->mon_dwell_task);
+			}
 		}
 	}
 	{	/* K2c (C2), debug.qwz.monreap: every 100 ms free the capture TX slots whose frame is older than 3 s; this timer runs on the command-gate work loop, like the ring work above */
@@ -2365,10 +2433,11 @@ qwz_mon_reap(void *arg)
 			printf("qwz: mon: native scan: beacons/probe responses handed %u rssi %d..%d dBm\n",
 			    sc->mon_stats.coex_scan_mgmt, sc->mon_stats.coex_scan_rssi_min, sc->mon_stats.coex_scan_rssi_max);
 		if (sc->mon_coex && (qwz_moncoexdwell > 0 || sc->mon_stats.dwell_start))	/* F2e */
-			printf("qwz: mon: coex: dwell: asked %u onchan %u done %u fail %u lost %u; dwell %d ms rest %d ms; freq %u wrongfreq %u lastvisit %u ms ready %d; aligned %u deferred %u align %d\n", sc->mon_stats.dwell_start,
+			printf("qwz: mon: coex: dwell: asked %u onchan %u done %u fail %u lost %u; dwell %d ms rest %d ms; freq %u wrongfreq %u lastvisit %u ms ready %d; aligned %u deferred %u align %d; idle %u wake %u idlevisit %d\n", sc->mon_stats.dwell_start,
 			    sc->mon_stats.dwell_onchan, sc->mon_stats.dwell_done, sc->mon_stats.dwell_fail, sc->mon_stats.dwell_lost, qwz_moncoexdwell, qwz_moncoexrest,
 			    sc->mon_stats.dwell_lastfreq, sc->mon_stats.dwell_wrongfreq, sc->mon_stats.dwell_lastms, sc->mon_dwell_onchannel,
-			    sc->mon_stats.dwell_aligned, sc->mon_stats.dwell_deferred, qwz_moncoexalign);	/* AL */
+			    sc->mon_stats.dwell_aligned, sc->mon_stats.dwell_deferred, qwz_moncoexalign,
+			    sc->mon_stats.dwell_idle, sc->mon_stats.dwell_wake, qwz_nativeidlevisit);	/* AL, IV */
 		if (sc->mon_coex)	/* K6 (K6-1): the WBM error ring tap, adjacent additive line */
 			printf("qwz: mon: coex: wbm counters taken %u skipped %u badhdr %u wbm_err %u; moncoexwbm %d\n",
 			    sc->mon_stats.coex_wbm_taken, sc->mon_stats.coex_wbm_skipped, sc->mon_stats.coex_wbm_badhdr, sc->mon_stats.wbm_err, qwz_moncoexwbm);
@@ -3292,6 +3361,7 @@ qwz_mon_stop(struct qwz_softc *sc)
 	}
 	sc->mon_active = 0;
 	sc->mon_native_owned = 0;
+	sc->mon_native_activity_ns = 0;
 	if (sc->mon_dwell_inflight) {
 		const int stopped = qwz_mon_dwell_cancel(sc);
 		if (stopped)
@@ -3393,6 +3463,7 @@ qwz_mon_epoch_reset(struct qwz_softc *sc)
 	sc->mon_active = 0;
 	sc->mon_coex = 0;		/* K5 (L1-C2): a firmware teardown ends a coex cell too */
 	sc->mon_native_owned = 0;
+	sc->mon_native_activity_ns = 0;
 	sc->mon_dwell_inflight = 0;
 	sc->mon_dwell_onchannel = 0;
 	sc->mon_dwell_arrived_ns = 0;

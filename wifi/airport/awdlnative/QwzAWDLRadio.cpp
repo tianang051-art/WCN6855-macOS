@@ -452,6 +452,12 @@ void AirportItlwm::awdlNativeTimerFired(OSObject *owner, IOTimerEventSource *)
 		}
 	}
 	const bool dataActive = self->awdlNativeLastDataUS != 0 && now - self->awdlNativeLastDataUS < kDataActiveUS;
+	uint8_t resendDestination[6];
+	const bool resendWaiting = cell > 0 && qwz_mon_native_resend_first(0, resendDestination) >= 0;
+	/* IV: queued output must wake a long idle rest promptly; recent RX-only
+	 * transfers count too. With no demand the cell keeps discovery alive using
+	 * one availability-window-sized visit about once a second, not 50% duty. */
+	qwz_mon_native_activity(cell > 0 && (dataActive || pending || st.queued != 0 || resendWaiting));
 	const int dataHeld = self->awdlNativeLastDataUS != 0 && now - self->awdlNativeLastDataUS < kDataActivePublishHoldUS;
 	if (dataHeld != self->awdlNativeDataActivePublished) {	/* W4: published on change only */
 		self->awdlNativeDataActivePublished = dataHeld;

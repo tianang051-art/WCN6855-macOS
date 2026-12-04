@@ -13,10 +13,11 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 mon = (root / 'qwz/qwz_mon.c').read_text()
 start = mon.index('#define QWZ_MON_ALIGN_LEAD_US')
-end = mon.index('\nstatic void\nqwz_mon_reap(void *arg)', start)
+end = mon.index('\n/*\n * IV (idle visits)', start)
 planner = mon[start:end]
-tick = mon[mon.index('\tif (sc->mon_coex && qwz_moncoexdwell > 0 &&\n\t    sc->scan.state == ATH12K_SCAN_IDLE'):]
-assert '(home_listen || qwz_mon_dwell_plan(sc, now))' in tick[:2000], 'other-channel visits must still ask the planner'
+tick = mon[mon.index('\tif (sc->mon_coex && qwz_moncoexdwell > 0 &&\n\t    sc->scan.state == ATH11K_SCAN_IDLE'):]
+assert 'qwz_mon_dwell_plan(sc, now)' in tick[:2600], 'other-channel visits must still ask the planner'
+assert 'qwz_mon_idle_now(sc, now)' in tick[:2600], 'visits without native data demand take the sparse idle path'
 task = mon[mon.index('qwz_mon_dwell_task_fn(void *arg)\n{'):]
 assert 'sc->mon_dwell_plan_ms > 0 ? sc->mon_dwell_plan_ms' in task[:1500], 'the visit must use the planned length'
 event = mon[mon.index('qwz_mon_dwell_event(struct qwz_softc *sc, uint32_t type, uint32_t freq, uint32_t reason)\n{'):]
