@@ -174,6 +174,153 @@ qwz_health_log(struct qwz_softc *sc, unsigned int wdskip)
 		qwz_log("qwz: health: coex=1 resv=%d cell_vs_station mgmt %u/%u data %u/%u drop %u probe=%d\n", qwz_moncoexcred, sc->mon_stats.coex_cell_mgmt,
 		    sc->mon_stats.coex_st_mgmt, sc->mon_stats.coex_cell_data, sc->mon_stats.coex_st_data, sc->mon_stats.coex_drop, sc->mon_coex_probe);
 
+	/* DPSTAT: what the station data path costs, next to what it moves. The
+	 * per-packet figures are what separate "our code is slow" (large us per
+	 * packet) from "we are waiting" (small us per packet, few packets). */
+	{
+		const uint64_t ic = __atomic_load_n(&sc->dp_stats.intr_calls, __ATOMIC_RELAXED);
+		const uint64_t iw = __atomic_load_n(&sc->dp_stats.intr_work, __ATOMIC_RELAXED);
+		const uint64_t in = __atomic_load_n(&sc->dp_stats.intr_ns, __ATOMIC_RELAXED);
+		const uint64_t rc = __atomic_load_n(&sc->dp_stats.rx_calls, __ATOMIC_RELAXED);
+		const uint64_t rn = __atomic_load_n(&sc->dp_stats.rx_ns, __ATOMIC_RELAXED);
+		const uint64_t rm = __atomic_load_n(&sc->dp_stats.rx_msdus, __ATOMIC_RELAXED);
+		const uint64_t tc = __atomic_load_n(&sc->dp_stats.tx_calls, __ATOMIC_RELAXED);
+		const uint64_t tn = __atomic_load_n(&sc->dp_stats.tx_ns, __ATOMIC_RELAXED);
+		const uint64_t td = __atomic_load_n(&sc->dp_stats.tx_desc, __ATOMIC_RELAXED);
+		const uint64_t tt = __atomic_load_n(&sc->dp_stats.tx_tries, __ATOMIC_RELAXED);
+		const uint64_t tf = __atomic_load_n(&sc->dp_stats.tx_first, __ATOMIC_RELAXED);
+		const uint64_t ts = __atomic_load_n(&sc->dp_stats.tx_submit, __ATOMIC_RELAXED);
+		const uint64_t tr = __atomic_load_n(&sc->dp_stats.tx_ringfull, __ATOMIC_RELAXED);
+
+		qwz_log("qwz: health: dp: intr calls %llu work %llu avg %lluus | "
+		    "rx calls %llu msdus %llu avg %lluus/call %lluus/msdu | "
+		    "tx calls %llu desc %llu avg %lluus/call %lluus/desc | "
+		    "submit %llu ringfull %llu tries %llu first %llu avg_tries %llu\n",
+		    (unsigned long long)ic, (unsigned long long)iw,
+		    (unsigned long long)(ic ? in / ic / 1000 : 0),
+		    (unsigned long long)rc, (unsigned long long)rm,
+		    (unsigned long long)(rc ? rn / rc / 1000 : 0),
+		    (unsigned long long)(rm ? rn / rm / 1000 : 0),
+		    (unsigned long long)tc, (unsigned long long)td,
+		    (unsigned long long)(tc ? tn / tc / 1000 : 0),
+		    (unsigned long long)(td ? tn / td / 1000 : 0),
+		    (unsigned long long)ts, (unsigned long long)tr,
+		    (unsigned long long)tt, (unsigned long long)tf,
+		    (unsigned long long)(tf ? tt / tf : 0));
+
+		/*
+		 * RXGAP: the shape of the receive stream, plus the two counters
+		 * that would explain a stream that looks error-free yet arrives
+		 * at a fraction of the link rate.
+		 */
+		{
+			const uint64_t gn = __atomic_load_n(&sc->dp_stats.rx_gap_n, __ATOMIC_RELAXED);
+			const uint64_t gs = __atomic_load_n(&sc->dp_stats.rx_gap_sum_ns, __ATOMIC_RELAXED);
+			const uint64_t gm = __atomic_load_n(&sc->dp_stats.rx_gap_max_ns, __ATOMIC_RELAXED);
+			const uint64_t b0 = __atomic_load_n(&sc->dp_stats.rx_gap_hist[0], __ATOMIC_RELAXED);
+			const uint64_t b1 = __atomic_load_n(&sc->dp_stats.rx_gap_hist[1], __ATOMIC_RELAXED);
+			const uint64_t b2 = __atomic_load_n(&sc->dp_stats.rx_gap_hist[2], __ATOMIC_RELAXED);
+			const uint64_t b3 = __atomic_load_n(&sc->dp_stats.rx_gap_hist[3], __ATOMIC_RELAXED);
+			const uint64_t b4 = __atomic_load_n(&sc->dp_stats.rx_gap_hist[4], __ATOMIC_RELAXED);
+			const uint64_t b5 = __atomic_load_n(&sc->dp_stats.rx_gap_hist[5], __ATOMIC_RELAXED);
+			const uint64_t b6 = __atomic_load_n(&sc->dp_stats.rx_gap_hist[6], __ATOMIC_RELAXED);
+			const uint64_t b7 = __atomic_load_n(&sc->dp_stats.rx_gap_hist[7], __ATOMIC_RELAXED);
+			const uint64_t pc = __atomic_load_n(&sc->dp_stats.rx_per_call_max, __ATOMIC_RELAXED);
+			const uint64_t dr = __atomic_load_n(&sc->dp_stats.rx_drop_reason, __ATOMIC_RELAXED);
+			const uint64_t dl = __atomic_load_n(&sc->dp_stats.rx_drop_reason_last, __ATOMIC_RELAXED);
+			const uint64_t rs = __atomic_load_n(&sc->dp_stats.rx_refill_short, __ATOMIC_RELAXED);
+			const uint64_t tfw = __atomic_load_n(&sc->dp_stats.tx_fw_rel, __ATOMIC_RELAXED);
+			const uint64_t tor = __atomic_load_n(&sc->dp_stats.tx_orphan, __ATOMIC_RELAXED);
+			const uint64_t tqm = __atomic_load_n(&sc->dp_stats.tx_queued_max, __ATOMIC_RELAXED);
+			const uint64_t bak = __atomic_load_n(&sc->dp_stats.ba_keepalive, __ATOMIC_RELAXED);
+
+			qwz_log("qwz: health: rxgap: n %llu avg %lluus max %lluus per_call_max %llu | "
+			    "<50us %llu <100 %llu <250 %llu <500 %llu <1ms %llu <2ms %llu <4ms %llu >=4ms %llu | "
+			    "dropped_reason %llu (last 0x%llx) refill_short %llu | "
+			    "tx_fw_rel %llu tx_orphan %llu tx_queued_max %llu ba_keepalive %llu | "
+			    "rate %u kbps mcs %u nss %u\n",
+			    (unsigned long long)gn,
+			    (unsigned long long)(gn ? gs / gn / 1000 : 0),
+			    (unsigned long long)(gm / 1000),
+			    (unsigned long long)pc,
+			    (unsigned long long)b0, (unsigned long long)b1,
+			    (unsigned long long)b2, (unsigned long long)b3,
+			    (unsigned long long)b4, (unsigned long long)b5,
+			    (unsigned long long)b6, (unsigned long long)b7,
+			    (unsigned long long)dr, (unsigned long long)dl,
+			    (unsigned long long)rs,
+			    (unsigned long long)tfw, (unsigned long long)tor,
+			    (unsigned long long)tqm, (unsigned long long)bak,
+			    (unsigned int)sc->sc_rx_rate_kbps,
+			    (unsigned int)sc->sc_rx_rate_mcs,
+			    (unsigned int)sc->sc_rx_rate_nss);
+
+			/*
+			 * Block Ack bookkeeping.
+			 *
+			 * rx_to / tx_to are net80211's DELBA-by-inactivity-timeout
+			 * counters. net80211 only re-arms those timers on the
+			 * software-reorder path (ieee80211_input_ba) and when
+			 * BlockAck frames reach net80211 (ieee80211_recv_ba); this
+			 * driver offloads both to firmware, so it refreshes them
+			 * itself from the RX path (ieee80211_ba_keepalive()).
+			 * If they still climb, the keepalive is not covering every
+			 * agreement.
+			 *
+			 * The per-TID dump is what actually identifies a collapsed
+			 * link: an agreement that is AGREED with a sane win but
+			 * delivering <1 MSDU per interrupt means the REO queue, not
+			 * the AP, is the bottleneck; no agreement at all means the
+			 * ADDBA never completed on this association.
+			 */
+			{
+				static uint64_t p_msdus, p_intr;
+				struct ieee80211_node *bss = sc->sc_ic.ic_bss;
+				static const char *st_name[] = { "INIT", "REQ", "AGREED" };
+				uint64_t c_msdus = __atomic_load_n(&sc->dp_stats.rx_msdus, __ATOMIC_RELAXED);
+				uint64_t c_intr = __atomic_load_n(&sc->dp_stats.intr_calls, __ATOMIC_RELAXED);
+				unsigned long long d_msdus = (unsigned long long)(c_msdus - p_msdus);
+				unsigned long long d_intr = (unsigned long long)(c_intr - p_intr);
+				char tidbuf[160];
+				int off = 0, t;
+
+				tidbuf[0] = '\0';
+				if (bss != NULL) {
+					for (t = 0; t < IEEE80211_NUM_TID && off < (int)sizeof(tidbuf) - 40; t++) {
+						const struct ieee80211_rx_ba *rba = &bss->ni_rx_ba[t];
+						const struct ieee80211_tx_ba *tba = &bss->ni_tx_ba[t];
+						if (rba->ba_state == IEEE80211_BA_INIT &&
+						    tba->ba_state == IEEE80211_BA_INIT)
+							continue;
+						off += snprintf(tidbuf + off, sizeof(tidbuf) - off,
+						    " %d:%s/%s w%u t%u", t,
+						    st_name[rba->ba_state <= 2 ? rba->ba_state : 0],
+						    st_name[tba->ba_state <= 2 ? tba->ba_state : 0],
+						    (unsigned int)rba->ba_winsize,
+						    (unsigned int)rba->ba_timeout_val);
+					}
+					if (tidbuf[0] == '\0')
+						snprintf(tidbuf, sizeof(tidbuf), " none");
+				} else
+					snprintf(tidbuf, sizeof(tidbuf), " no-bss");
+
+				qwz_log("qwz: health: ba: bss %s rssi %d | rx_agr %u tx_agr %u rx_to %u tx_to %u no_buf %u | "
+				    "msdu/intr %llu/%llu |%s\n",
+				    bss != NULL ? ether_sprintf(bss->ni_macaddr) : "none",
+				    bss != NULL ? (int)bss->ni_rssi : 0,
+				    (unsigned int)sc->sc_ic.ic_stats.is_ht_rx_ba_agreements,
+				    (unsigned int)sc->sc_ic.ic_stats.is_ht_tx_ba_agreements,
+				    (unsigned int)sc->sc_ic.ic_stats.is_ht_rx_ba_timeout,
+				    (unsigned int)sc->sc_ic.ic_stats.is_ht_tx_ba_timeout,
+				    (unsigned int)sc->sc_ic.ic_stats.is_ht_rx_ba_no_buf,
+				    d_msdus, d_intr, tidbuf);
+
+				p_msdus = c_msdus;
+				p_intr = c_intr;
+			}
+		}
+	}
+
 	/* rule (b): the test and the scan below are one gate hold with no sleep between them */
 	ring = &sc->dp.tx_ring[0];
 	if (!sc->fw_initialized || ring->data == NULL) {

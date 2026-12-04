@@ -1070,6 +1070,61 @@ ieee80211_rx_ba_timeout(void *arg)
 }
 
 /*
+ * Refresh the Block Ack inactivity timers for a node.
+ *
+ * net80211 only re-arms these timers from the software reorder / BlockAck
+ * paths:
+ *
+ *   RX: ieee80211_input_ba()          -- reached only by drivers that reorder
+ *                                        MPDUs in software
+ *   TX: ieee80211_recv_ba()           -- reached only when the driver hands
+ *                                        BlockAck frames to net80211
+ *
+ * A driver that offloads both to firmware (the WCN685x REO reorders in
+ * hardware and the firmware consumes BlockAcks itself) reaches neither.  Both
+ * timers are then armed exactly once, by ieee80211_addba_req_accept() /
+ * ieee80211_addba_resp_accept(), and fire ieee80211_rx_ba_timeout() /
+ * ieee80211_tx_ba_timeout() on a perfectly healthy, fully loaded link.  The
+ * resulting DELBA kills aggregation for that TID and it does not come back
+ * until the station reassociates -- which looks exactly like "the link
+ * degrades after a while and is fine again after a reboot".
+ *
+ * tid < 0 refreshes every agreed TID.  That is what such a driver wants: by
+ * the time it delivers a frame the 802.11 header carrying the TID is already
+ * gone, and keeping agreements alive is always correct -- a genuinely idle TID
+ * is torn down by the peer anyway.
+ */
+void
+ieee80211_ba_keepalive(struct ieee80211_node *ni, int tid)
+{
+	struct ieee80211_rx_ba *rba;
+	struct ieee80211_tx_ba *tba;
+	int i, lo = 0, hi = IEEE80211_NUM_TID;
+
+	if (ni == NULL)
+		return;
+
+	if (tid >= 0) {
+		if (tid >= IEEE80211_NUM_TID)
+			return;
+		lo = tid;
+		hi = tid + 1;
+	}
+
+	for (i = lo; i < hi; i++) {
+		rba = &ni->ni_rx_ba[i];
+		if (rba->ba_state == IEEE80211_BA_AGREED &&
+		    rba->ba_timeout_val != 0)
+			timeout_add_usec(&rba->ba_to, rba->ba_timeout_val);
+
+		tba = &ni->ni_tx_ba[i];
+		if (tba->ba_state == IEEE80211_BA_AGREED &&
+		    tba->ba_timeout_val != 0)
+			timeout_add_usec(&tba->ba_to, tba->ba_timeout_val);
+	}
+}
+
+/*
  * Request initiation of Block Ack with the specified peer.
  */
 int
