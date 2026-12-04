@@ -224,15 +224,24 @@ qwz_init(struct ifnet *ifp)
 	struct ieee80211com *ic = &sc->sc_ic;
 	int rv;
 
+	/*
+	 * The DRIVER_* events exist only in the WCL build: the constants are
+	 * behind AIRPORT_WCL in ieee80211_var.h, because the Ethernet-style
+	 * QwzMac product has no IO80211 layer to tell. Same guard here.
+	 */
+#ifdef AIRPORT_WCL
 	if (ic->ic_event_handler)
 		ic->ic_event_handler(ic, IEEE80211_EVT_DRIVER_RESET_BEGIN, NULL);
+#endif
 	rv = qwz_init_impl(ifp);
+#ifdef AIRPORT_WCL
 	if (ic->ic_event_handler)
 		ic->ic_event_handler(ic, rv ? IEEE80211_EVT_DRIVER_STOPPED :
 		    IEEE80211_EVT_DRIVER_READY, NULL);
 	if (rv && ic->ic_event_handler)
 		ic->ic_event_handler(ic, IEEE80211_EVT_DRIVER_INIT_FAILED,
 		    (void *)(uintptr_t)rv);
+#endif
 	return rv;
 }
 
