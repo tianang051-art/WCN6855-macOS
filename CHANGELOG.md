@@ -1,6 +1,6 @@
 # Changelog
 
-Releases are on the [Releases page](https://github.com/Marc051297/WCN7850-macOS/releases). Each one lists the exact kext builds it contains.
+Releases are on the [Releases page](https://github.com/tianang051-art/WCN6855-macOS/releases). Each one lists the exact kext builds it contains.
 
 ## Unreleased
 
@@ -25,6 +25,7 @@ Two defects fixed on hardware on 2026-12-04: Wi-Fi dropping to a crawl part-way 
 ### Build
 
 - **The `QwzMac` product compiles again, so CI is green for the first time.** `qwz_init()` and nine checks in `qwz_mon.c` used symbols that `ieee80211_var.h` declares only under `AIRPORT_WCL`: the `IEEE80211_EVT_DRIVER_*` event constants and the `ic_wcl_*` scan gate. The Airport product defines that macro, so local builds and hardware runs never noticed; CI builds `QwzMac`, which does not, and every push since 2026-12-02 failed. `QWZ_WCL_SCAN_REQ()` now expands to 0 on `QwzMac` and to the member under `AIRPORT_WCL`, so the Airport kext compiles to the same code (same size byte for byte, only debug line numbers differ).
+- **One workflow builds everything, and it publishes.** The old one built `QwzMac` only — the product nobody installs — on a macOS 15 image, and carried two passes of an automatic `cxx_casts` patcher that rewrote sources to work around compiler errors, which is why a real regression could stay hidden behind a green check. The workflow now builds all four shipped kexts (plus `QwzMac`) on `macos-26-intel`, where the `__MAC_26_0` IO80211 headers the Airport product needs actually exist, and uploads one zip. A `v*` tag creates a release, `main` refreshes a rolling prerelease whose assets are replaced rather than accumulated, and the body is generated from the kext versions plus this changelog's `Unreleased` section. The 3.6 MB zip that used to sit in `wifi/release/` is gone: CI reproduces it, and a committed binary only gets stale.
 
 ## 1.0.0 beta 3 (2026-11-29)
 
