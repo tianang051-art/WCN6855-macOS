@@ -2,6 +2,26 @@
 
 Releases are on the [Releases page](https://github.com/Marc051297/WCN7850-macOS/releases). Each one lists the exact kext builds it contains.
 
+## Unreleased
+
+Two defects fixed on hardware on 2026-12-04: Wi-Fi dropping to a crawl part-way through an association, and AirDrop being visible in one direction only. Both were verified after a reboot, on the same build.
+
+### Wi-Fi
+
+- **A link that suddenly runs at a few Mbit/s no longer stays there.** Symptom: mid-association the throughput collapses (2.8 Mbit/s measured, against 400+ afterwards), latency jumps, and nothing recovers it but toggling the interface. Cause: net80211 arms a Block Ack agreement's inactivity timer in only two places, the software reorder (`ieee80211_input_ba()`) and a BlockAck that reaches net80211 (`ieee80211_recv_ba()`). This driver reorders in the REO ring and leaves BlockAck to the firmware, so neither runs, the timer fires on a healthy link, `ieee80211_rx_ba_timeout()` sends a DELBA, and RX aggregation is dead for the rest of the association. The ADDBA is not retried, which is why only a reassociation brought the link back. `ieee80211_ba_keepalive()` now re-arms every AGREED TID from the RX delivery path, at most once every 20 ms.
+- Measured on hardware after the fix: `rx_to` and `tx_to` stay at 0 across six samples (they climbed before), 34 MSDUs per interrupt under load against 0.87, 407 to 438 Mbit/s single stream, 4.3 ms average RTT to the router with no loss, and `tx_orphan`, `tx_fw_rel` and `refill_short` all 0. The access point asks for a 64-frame window and sends `ba_timeout_val` 0, so the agreements were never the problem.
+- Evidence added to the health line, since the next regression will want it: interrupt, RX and TX cost accounting next to the packet counts; an RX inter-arrival histogram; per-TID BA state, window and timeout; and the REO push-reason drop counter, which had been compiled out. `debug.qwz.health=1` prints one snapshot on demand.
+
+### AirDrop
+
+- **An iPhone can find the Mac again.** The driver's AirDrop radio sits on the Wi-Fi channel (`qwzawdlsamechan=2`), and macOS then tells the peer, in the Data Path State TLV, which infrastructure network the Mac is joined to. The iPhone did not answer this Mac's Block Ack request in that configuration: 13% of its AirDrop data frames were acknowledged. The `-itlawdlhideinfra` boot argument strips the infrastructure BSSID, channel and address from that TLV and keeps the country and social channel map. Acknowledged frames went from 13% to 98% (115 of 117, then 201 of 205), and `ItlwmAWDLSyncInfraStripped` tracks `syncSent` one to one.
+- Expect about 30 seconds after a reboot before the iPhone lists the Mac. That is macOS bringing `sharingd` up and advertising the service hash, plus the AirDrop peer timing locking on. It is not the driver, and it is not the old defect.
+
+### Tools
+
+- `wifi/scripts/qwz-dump-health.sh` reads the driver's log ring, which nothing else reaches: `qwz_log` does not go to unified logging, `dmesg` is empty on current macOS, and the only sink is the `QwzMacLog` I/O Registry property. Read it with `ioreg -a` and parse the plist; the text output truncates long properties.
+- `wifi/scripts/install-efi-wcn6855.sh` and `wifi/scripts/set-bootargs-wcn6855.sh` install a kext into the ESP and edit `boot-args`, backing up to `~/EFI-backups/` and checking the plist before unmounting.
+
 ## 1.0.0 beta 3 (2026-11-29)
 
 Wi-Fi no longer dies after about three hours of uptime. WPA3-Personal, Wi-Fi 6 and 160 MHz channels work on the test machine, each behind its boot argument. Bluetooth experimental.10. Two kexts change.
