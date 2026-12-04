@@ -22,6 +22,10 @@ Two defects fixed on hardware on 2026-12-04: Wi-Fi dropping to a crawl part-way 
 - `wifi/scripts/qwz-dump-health.sh` reads the driver's log ring, which nothing else reaches: `qwz_log` does not go to unified logging, `dmesg` is empty on current macOS, and the only sink is the `QwzMacLog` I/O Registry property. Read it with `ioreg -a` and parse the plist; the text output truncates long properties.
 - `wifi/scripts/install-efi-wcn6855.sh` and `wifi/scripts/set-bootargs-wcn6855.sh` install a kext into the ESP and edit `boot-args`, backing up to `~/EFI-backups/` and checking the plist before unmounting.
 
+### Build
+
+- **The `QwzMac` product compiles again, so CI is green for the first time.** `qwz_init()` and nine checks in `qwz_mon.c` used symbols that `ieee80211_var.h` declares only under `AIRPORT_WCL`: the `IEEE80211_EVT_DRIVER_*` event constants and the `ic_wcl_*` scan gate. The Airport product defines that macro, so local builds and hardware runs never noticed; CI builds `QwzMac`, which does not, and every push since 2026-12-02 failed. `QWZ_WCL_SCAN_REQ()` now expands to 0 on `QwzMac` and to the member under `AIRPORT_WCL`, so the Airport kext compiles to the same code (same size byte for byte, only debug line numbers differ).
+
 ## 1.0.0 beta 3 (2026-11-29)
 
 Wi-Fi no longer dies after about three hours of uptime. WPA3-Personal, Wi-Fi 6 and 160 MHz channels work on the test machine, each behind its boot argument. Bluetooth experimental.10. Two kexts change.
