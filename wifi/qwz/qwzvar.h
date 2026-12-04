@@ -1934,6 +1934,46 @@ struct qwz_softc {
 	struct qwz_awdl_pool		sc_awdl_pool;
 	uint32_t			sc_stall_mgmt_seen, sc_stall_data_seen;
 	uint32_t			sc_stat[QWZ_STAT_MAX];
+	/*
+	 * DPSTAT: the cost of the station data path, as CPU time next to the packet
+	 * counts. A link that is slow because of our own code shows a large ns per
+	 * packet here; a link that is slow because it waits (firmware, interrupt
+	 * latency, a ring that fills faster than it drains) shows a small ns per
+	 * packet and a large wall-clock gap between packets instead. All counters
+	 * are updated from interrupt context, so they are atomics.
+	 */
+	struct {
+		uint64_t intr_calls, intr_ns, intr_work;	/* qwz_pci_intr: entries, time, entries that had work */
+		uint64_t rx_calls, rx_ns, rx_msdus;		/* qwz_dp_process_rx */
+		uint64_t tx_calls, tx_ns, tx_desc;		/* qwz_dp_tx_completion_handler */
+		uint64_t tx_tries, tx_first;			/* sum of the 802.11 transmit counts, first-MSDU completions */
+		uint64_t tx_submit, tx_ringfull;			/* qwz_dp_tx: frames accepted, frames refused because the ring was full */
+		/*
+		 * RXGAP: the shape of the receive stream. A fixed per-frame cost
+		 * (firmware handing over one frame, a wake-up, a doorbell round
+		 * trip) piles every gap into one bucket; a queue that drains as
+		 * fast as it can spreads them out exponentially. That is the
+		 * difference between "we are too slow" and "something upstream
+		 * serialises us", so it is worth one histogram.
+		 */
+		uint64_t rx_last_ns;				/* arrival time of the previous MSDU batch */
+		uint64_t rx_gap_n, rx_gap_sum_ns, rx_gap_max_ns;
+		uint64_t rx_gap_hist[8];			/* <50us <100 <250 <500 <1ms <2ms <4ms >=4ms */
+		uint64_t rx_per_call_max;			/* largest MSDU batch seen in one ring service */
+		uint64_t rx_drop_reason;			/* frames freed because the REO push reason was not ROUTING_INSTRUCTION */
+		uint64_t rx_drop_reason_last;			/* the last such push reason */
+		uint64_t rx_refill_short;			/* buffers we failed to give back to firmware */
+		/*
+		 * TXACCT: the transmit ring is accounted by hand (queued++ on
+		 * submit, queued-- on completion). Every completion path that
+		 * skips the decrement leaks a slot forever, which shows up much
+		 * later as a ring that is "full" while the CPU is idle.
+		 */
+		uint64_t tx_fw_rel;				/* completions released by the firmware, not by TQM */
+		uint64_t tx_orphan;				/* completions whose slot was already free */
+		uint64_t tx_queued_max;				/* high-water mark of the transmit ring */
+		uint64_t ba_keepalive;				/* BA inactivity timer refreshes */
+	} dp_stats;
 	struct qwz_flight_ent		sc_flight[2][32];
 	uint32_t			sc_flight_n[2];
 	uint64_t			sc_runup_ns;
@@ -2038,6 +2078,15 @@ struct qwz_softc {
 	/* Task for firmware BlockAck setup/teardown and its arguments. */
 	struct task		ba_task;
 	struct qwz_ba_task_data	ba_rx;
+
+	/*
+	 * Last time we refreshed the net80211 BA inactivity timers. This driver
+	 * reorders in hardware and never calls ieee80211_input_ba(), the only
+	 * place that would otherwise re-arm them, so it has to do it itself --
+	 * see ieee80211_ba_keepalive(). Throttled because the RX path runs
+	 * at hundreds of thousands of frames per second.
+	 */
+	uint64_t		ba_keepalive_ns;
 
 	/* Task for firmware country code updates. */
 	uint8_t new_alpha2[3];
@@ -2225,6 +2274,7 @@ struct qwz_softc {
 	uint64_t			 mon_dwell_ended_ns;	/* AL (aligned visits): when the last visit ended, 0 before the first */
 	int				 mon_dwell_plan_ms;	/* AL: the length of the visit being started when it follows a receiver's schedule, 0 = debug.qwz.moncoexdwell */
 	uint64_t			 mon_dwell_next_ns, mon_dwell_sent_ns;
+	uint64_t			 mon_native_activity_ns;	/* IV: last queued/recent native data demand; idle discovery uses sparse visits */
 	int				 mon_coex_swap_ring;	/* F2d: with debug.qwz.moncoexfilter 3 (mon_coex_swapped 2) the one rx_mac_buf_ring that carries the monitor filter, else -1 */
 	uint8_t				 mon_coex_sta_addr[IEEE80211_ADDR_LEN];
 	uint64_t			 mon_coex_stopped_ns;
@@ -2288,6 +2338,7 @@ struct qwz_softc {
 		uint32_t dwell_start, dwell_done, dwell_onchan, dwell_fail, dwell_lost;	/* F2e: visits asked, completed, arrivals on the cell's channel, refused or failed, never answered */
 		uint32_t dwell_wrongfreq, dwell_lastfreq, dwell_lastms;
 		uint32_t dwell_aligned, dwell_deferred;	/* AL: visits started for a receiver's run on the channel; starts put off until one */
+		uint32_t dwell_idle, dwell_wake;	/* IV: sparse discovery visits started; idle rests cut short by new data demand */
 		uint32_t coex_awdl_otherfreq;	/* F2d: AWDL-BSS management frames the firmware reported on another frequency than the cell's (refused as before; evidence) */	/* K5 (L1-C6, C7, C15): while a coex cell runs, frames the claim tests sent to the station (st_*), to the cell's capture (cell_*), or dropped (drop); reset with the rest of mon_stats at cell start */
 		uint32_t coex_wbm_taken, coex_wbm_skipped, coex_wbm_badhdr;	/* K6 (K6-1): coex cell, WBM error ring: peer-less data frames copied to the capture (taken), multi-buffer or already-processed frames left alone (skipped), frames whose descriptor or length could not be used (badhdr); reset at cell start */
 		uint64_t last_log;

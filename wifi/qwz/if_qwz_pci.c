@@ -4196,6 +4196,7 @@ qwz_pci_intr(void *arg)
 	struct qwz_softc *sc = (struct qwz_softc *)((void *)psc);
 	uint32_t ee, state;
 	int ret = 0;
+	const uint64_t dpstat_t0 = getnsecuptime();	/* DPSTAT */
 
 	/*
 	 * Interrupts can trigger before mhi_start() during boot if the device
@@ -4271,6 +4272,12 @@ qwz_pci_intr(void *arg)
 			}
 		}
 	}
+
+	/* DPSTAT: what one interrupt costs us, and how often it had work at all. */
+	__atomic_fetch_add(&sc->dp_stats.intr_calls, 1, __ATOMIC_RELAXED);
+	__atomic_fetch_add(&sc->dp_stats.intr_ns, getnsecuptime() - dpstat_t0, __ATOMIC_RELAXED);
+	if (ret)
+		__atomic_fetch_add(&sc->dp_stats.intr_work, 1, __ATOMIC_RELAXED);
 
 	return ret;
 }

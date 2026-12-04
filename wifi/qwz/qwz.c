@@ -15796,6 +15796,12 @@ qwz_dp_rxbufs_replenish(struct qwz_softc *sc, int mac_id,
 		qwz_hal_rx_buf_addr_info_set(desc, paddr, cookie, mgr);
 	}
 
+	/* RXGAP: a shortfall means we could not put back every buffer the
+	 * firmware just consumed, so its receive pool is shrinking. */
+	if (num_remain > 0)
+		__atomic_fetch_add(&sc->dp_stats.rx_refill_short, (uint64_t)num_remain,
+		    __ATOMIC_RELAXED);
+
 	qwz_hal_srng_access_end(sc, srng);
 #ifdef notyet
 	spin_unlock_bh(&srng->lock);
@@ -16624,10 +16630,15 @@ void
 qwz_dp_tx_complete_msdu(struct qwz_softc *sc, struct dp_tx_ring *tx_ring,
     uint32_t msdu_id, struct hal_tx_status *ts)
 {
-	struct ieee80211com *ic = &sc->sc_ic;
 	struct qwz_tx_data *tx_data = &tx_ring->data[msdu_id];
+	struct ieee80211com *ic = &sc->sc_ic;
 	uint8_t pkt_type, mcs, rateidx;
 	uint16_t rate;
+
+	/* TXACCT: a completion for an already-free slot means the ring
+	 * accounting has drifted from the hardware. */
+	if (tx_data->m == NULL)
+		__atomic_fetch_add(&sc->dp_stats.tx_orphan, 1, __ATOMIC_RELAXED);
 
 	if (ts->buf_rel_source != HAL_WBM_REL_SRC_MODULE_TQM) {
 		/* Must not happen */
@@ -16702,6 +16713,8 @@ qwz_dp_tx_completion_handler(struct qwz_softc *sc, int ring_id)
 	uint32_t *desc;
 	uint32_t msdu_id;
 	uint8_t mac_id;
+	const uint64_t dpstat_t0 = getnsecuptime();	/* DPSTAT */
+	uint64_t dpstat_desc = 0, dpstat_tries = 0, dpstat_first = 0;
 #ifdef notyet
 	spin_lock_bh(&status_ring->lock);
 #endif
@@ -16746,7 +16759,22 @@ qwz_dp_tx_completion_handler(struct qwz_softc *sc, int ring_id)
 		if (msdu_id >= sc->hw_params.tx_ring_size)
 			continue;
 
+		/* DPSTAT: the TQM release reason is what QWZ_STAT_TQM0 exists for and
+		 * was never counted; the transmit count is the 802.11 retry evidence. */
+		if (ts.buf_rel_source == HAL_WBM_REL_SRC_MODULE_TQM) {
+			const unsigned int reason = (unsigned int)ts.status;
+
+			__atomic_fetch_add(&sc->sc_stat[QWZ_STAT_TQM0 + (reason < 7 ? reason : 7)], 1, __ATOMIC_RELAXED);
+			dpstat_tries += ts.try_cnt;
+			if (ts.flags & HAL_TX_STATUS_FLAGS_FIRST_MSDU)
+				dpstat_first++;
+		}
+		dpstat_desc++;
+
 		if (ts.buf_rel_source == HAL_WBM_REL_SRC_MODULE_FW) {
+			/* TXACCT: this path never calls qwz_dp_tx_complete_msdu(),
+			 * so if it does not free the slot itself the ring leaks. */
+			__atomic_fetch_add(&sc->dp_stats.tx_fw_rel, 1, __ATOMIC_RELAXED);
 			qwz_dp_tx_process_htt_tx_complete(sc,
 			    (void *)tx_status, mac_id, msdu_id, tx_ring);
 			continue;
@@ -16777,6 +16805,13 @@ qwz_dp_tx_completion_handler(struct qwz_softc *sc, int ring_id)
 			(*ifp->if_start)(ifp);
 		}
 	}
+
+	/* DPSTAT */
+	__atomic_fetch_add(&sc->dp_stats.tx_calls, 1, __ATOMIC_RELAXED);
+	__atomic_fetch_add(&sc->dp_stats.tx_ns, getnsecuptime() - dpstat_t0, __ATOMIC_RELAXED);
+	__atomic_fetch_add(&sc->dp_stats.tx_desc, dpstat_desc, __ATOMIC_RELAXED);
+	__atomic_fetch_add(&sc->dp_stats.tx_tries, dpstat_tries, __ATOMIC_RELAXED);
+	__atomic_fetch_add(&sc->dp_stats.tx_first, dpstat_first, __ATOMIC_RELAXED);
 
 	return 0;
 }
@@ -18168,6 +18203,25 @@ qwz_dp_rx_deliver_msdu(struct qwz_softc *sc, struct qwz_rx_msdu *msdu)
 		    msdu->m, BPF_DIRECTION_IN);
 	}
 #endif
+	/*
+	 * Keep the net80211 BA inactivity timers alive. This driver reorders in
+	 * hardware (REO) and delivers through ieee80211_input(), so it never
+	 * reaches ieee80211_input_ba(), which is the only other place that
+	 * re-arms ba->ba_to. Without this the timer armed at ADDBA time fires a
+	 * DELBA on an otherwise healthy link and RX aggregation stays dead
+	 * until the next reassociation. Throttled: the RX path can run at
+	 * hundreds of thousands of frames per second.
+	 */
+	if (ni != NULL) {
+		const uint64_t ba_now = getnsecuptime();
+
+		if (ba_now - sc->ba_keepalive_ns >= 20000000ULL) {	/* 20 ms */
+			sc->ba_keepalive_ns = ba_now;
+			ieee80211_ba_keepalive(ni, -1);
+			__atomic_fetch_add(&sc->dp_stats.ba_keepalive, 1, __ATOMIC_RELAXED);
+		}
+	}
+
 	ieee80211_input(ifp, msdu->m, ni, &msdu->rxi);
 	ieee80211_release_node(ic, ni);
 }
@@ -18217,6 +18271,7 @@ qwz_dp_process_rx(struct qwz_softc *sc, int ring_id, int purge)
 	enum hal_reo_dest_ring_push_reason push_reason;
 	uint32_t cookie;
 	int i;
+	const uint64_t dpstat_t0 = getnsecuptime();	/* DPSTAT */
 
 	for (i = 0; i < MAX_RADIOS; i++)
 		TAILQ_INIT(&msdu_list[i]);
@@ -18257,10 +18312,14 @@ try_again:
 		if (push_reason !=
 		    HAL_REO_DEST_RING_PUSH_REASON_ROUTING_INSTRUCTION) {
 			m_freem(m);
-#if 0
-			sc->soc_stats.hal_reo_error[
-			    dp->reo_dst_ring[ring_id].ring_id]++;
-#endif
+			/*
+			 * RXGAP: this is a silent drop of a frame that the firmware
+			 * already accepted over the air. Nothing else counts it, so
+			 * if the receive stream is being trimmed here it looks like
+			 * "no errors, few packets" from every other counter.
+			 */
+			__atomic_fetch_add(&sc->dp_stats.rx_drop_reason, 1, __ATOMIC_RELAXED);
+			sc->dp_stats.rx_drop_reason_last = (uint64_t)push_reason;
 			continue;
 		}
 
@@ -18330,6 +18389,43 @@ try_again:
 		    sc->hw_params.hal_params->rx_buf_rbm);
 	}
 exit:
+	/* DPSTAT */
+	__atomic_fetch_add(&sc->dp_stats.rx_calls, 1, __ATOMIC_RELAXED);
+	__atomic_fetch_add(&sc->dp_stats.rx_ns, getnsecuptime() - dpstat_t0, __ATOMIC_RELAXED);
+	__atomic_fetch_add(&sc->dp_stats.rx_msdus, (uint64_t)total_msdu_reaped, __ATOMIC_RELAXED);
+
+	/* RXGAP: how the receive stream is shaped in time. */
+	if (total_msdu_reaped) {
+		const uint64_t rxc_now = getnsecuptime();
+		const uint64_t rxc_prev = __atomic_exchange_n(&sc->dp_stats.rx_last_ns,
+		    rxc_now, __ATOMIC_RELAXED);
+
+		if ((uint64_t)total_msdu_reaped > sc->dp_stats.rx_per_call_max)
+			sc->dp_stats.rx_per_call_max = (uint64_t)total_msdu_reaped;
+
+		/* Skip gaps that are just the link idling between page loads. */
+		if (rxc_prev != 0 && rxc_now > rxc_prev &&
+		    rxc_now - rxc_prev < 100000000ULL) {
+			const uint64_t gap = rxc_now - rxc_prev;
+			unsigned int b;
+
+			if (gap < 50000ULL)		b = 0;	/* < 50us  */
+			else if (gap < 100000ULL)	b = 1;	/* < 100us */
+			else if (gap < 250000ULL)	b = 2;	/* < 250us */
+			else if (gap < 500000ULL)	b = 3;	/* < 500us */
+			else if (gap < 1000000ULL)	b = 4;	/* < 1ms   */
+			else if (gap < 2000000ULL)	b = 5;	/* < 2ms   */
+			else if (gap < 4000000ULL)	b = 6;	/* < 4ms   */
+			else				b = 7;	/* >= 4ms  */
+
+			__atomic_fetch_add(&sc->dp_stats.rx_gap_hist[b], 1, __ATOMIC_RELAXED);
+			__atomic_fetch_add(&sc->dp_stats.rx_gap_n, 1, __ATOMIC_RELAXED);
+			__atomic_fetch_add(&sc->dp_stats.rx_gap_sum_ns, gap, __ATOMIC_RELAXED);
+			if (gap > sc->dp_stats.rx_gap_max_ns)
+				sc->dp_stats.rx_gap_max_ns = gap;
+		}
+	}
+
 	return total_msdu_reaped;
 }
 
@@ -26413,6 +26509,7 @@ qwz_dp_tx(struct qwz_softc *sc, struct qwz_vif *arvif, uint8_t pdev_id,
 	tx_ring = &dp->tx_ring[ti.ring_id];
 
 	if (tx_ring->queued >= sc->hw_params.tx_ring_size) {
+		__atomic_fetch_add(&sc->dp_stats.tx_ringfull, 1, __ATOMIC_RELAXED);	/* DPSTAT */
 		m_freem(m);
 		return ENOSPC;
 	}
@@ -26420,9 +26517,11 @@ qwz_dp_tx(struct qwz_softc *sc, struct qwz_vif *arvif, uint8_t pdev_id,
 	msdu_id = tx_ring->cur;
 	tx_data = &tx_ring->data[msdu_id];
 	if (tx_data->m != NULL) {
+		__atomic_fetch_add(&sc->dp_stats.tx_ringfull, 1, __ATOMIC_RELAXED);	/* DPSTAT */
 		m_freem(m);
 		return ENOSPC;
 	}
+	__atomic_fetch_add(&sc->dp_stats.tx_submit, 1, __ATOMIC_RELAXED);	/* DPSTAT */
 
 	ti.desc_id = FIELD_PREP(DP_TX_DESC_ID_MAC_ID, pdev_id) |
 	    FIELD_PREP(DP_TX_DESC_ID_MSDU_ID, msdu_id) |
@@ -26584,6 +26683,10 @@ qwz_dp_tx(struct qwz_softc *sc, struct qwz_vif *arvif, uint8_t pdev_id,
 #endif
 	tx_ring->queued++;
 	tx_ring->cur = (tx_ring->cur + 1) % sc->hw_params.tx_ring_size;
+
+	/* TXACCT: how close the ring ever gets to full. */
+	if ((uint64_t)tx_ring->queued > sc->dp_stats.tx_queued_max)
+		sc->dp_stats.tx_queued_max = (uint64_t)tx_ring->queued;
 
 	if (tx_ring->queued >= sc->hw_params.tx_ring_size - 1)
 		sc->qfullmsk |= (1 << ti.ring_id); 
@@ -28383,6 +28486,7 @@ qwz_rx_agg_start(struct qwz_softc *sc, struct ieee80211_node *ni, uint8_t tid,
 	struct qwz_vif *arvif = &sc->sc_vif;
 	uint8_t pdev_id = 0; /* TODO: derive pdev ID somehow? */
 	enum hal_pn_type pn_type;
+	int ret;
 
 	if (!test_bit(ATH11K_FLAG_HW_CRYPTO_DISABLED, sc->sc_flags) &&
 	    (ic->ic_flags & IEEE80211_F_RSNON))
@@ -28390,11 +28494,23 @@ qwz_rx_agg_start(struct qwz_softc *sc, struct ieee80211_node *ni, uint8_t tid,
 	else
 		pn_type = HAL_PN_TYPE_NONE;
 
-	if (qwz_peer_rx_tid_setup(sc, ni, arvif->vdev_id, pdev_id, tid,
-	    winsize, ssn, pn_type))
+	ret = qwz_peer_rx_tid_setup(sc, ni, arvif->vdev_id, pdev_id, tid,
+	    winsize, ssn, pn_type);
+	if (ret)
 		ieee80211_addba_req_refuse(ic, ni, tid);
 	else 
 		ieee80211_addba_req_accept(ic, ni, tid);
+
+	/* The aggregation depth the peer may use is what we agree to here: if
+	 * this window is small the AP will send that many MPDUs per A-MPDU and
+	 * stop for a block-ack round trip, which caps RX at a few hundred
+	 * packets per second no matter how good the link is. */
+	qwz_log("qwz: agg: rx addba %s tid %u win %u (ba %u) timeout %uus ssn %u -> %s\n",
+	    ether_sprintf(ni->ni_macaddr), (unsigned int)tid,
+	    (unsigned int)winsize,
+	    (unsigned int)ni->ni_rx_ba[tid].ba_winsize,
+	    (unsigned int)ni->ni_rx_ba[tid].ba_timeout_val,
+	    (unsigned int)ssn, ret ? "refuse" : "accept");
 }
 
 void
@@ -28414,6 +28530,13 @@ qwz_rx_agg_stop(struct qwz_softc *sc, struct ieee80211_node *ni, uint8_t tid,
 
 	if (!peer->rx_tid[tid].active)
 		return;
+
+	/* A teardown resets the REO reorder window to 1 (which the HAL bumps to
+	 * 2) and tells the firmware the queue is gone. If the session is not
+	 * re-established afterwards, RX aggregation is dead until reassoc. */
+	qwz_log("qwz: agg: rx delba %s tid %u win %u timeout %d start %d\n",
+	    ether_sprintf(ni->ni_macaddr), (unsigned int)tid,
+	    (unsigned int)winsize, timeout_val, start);
 
 	ret = qwz_peer_rx_tid_reo_update(sc, peer,
 	    peer->rx_tid, 1, 0, false);
