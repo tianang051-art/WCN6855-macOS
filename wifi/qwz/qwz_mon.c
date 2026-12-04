@@ -20,6 +20,20 @@
 #define FIELD_PREP(_m, _v) (((typeof(_m))(_v) << __bf_shf(_m)) & (_m))
 #endif
 
+/*
+ * The WCL scan gate lives in the Airport build only: the Ethernet-style QwzMac
+ * product has no IO80211 layer, so 'struct ieee80211com' there carries no
+ * ic_wcl_* members at all (ieee80211_var.h puts them behind AIRPORT_WCL). This
+ * file is compiled into both products, so every test of "a WCL scan is asking
+ * for the radio" must go through this; on QwzMac there is no such scan and the
+ * answer is always false.
+ */
+#ifdef AIRPORT_WCL
+#define QWZ_WCL_SCAN_REQ(ic)	((ic)->ic_wcl_scan_requested)
+#else
+#define QWZ_WCL_SCAN_REQ(ic)	(0)
+#endif
+
 /* qwz.c (no shared header: OpenBSD keeps its prototypes in the .c) */
 int	qwz_wmi_vdev_create(struct qwz_softc *, uint8_t *, struct vdev_create_params *);
 int	qwz_wmi_vdev_start(struct qwz_softc *, struct wmi_vdev_start_req_arg *, int, int);
@@ -378,7 +392,7 @@ qwz_mon_tx_blocked(struct qwz_softc *sc)
 {
 	if (qwz_mon_fw_unavail(sc))
 		return 1;
-	if (sc->mon_native_owned && (sc->scan.state != ATH11K_SCAN_IDLE || sc->sc_ic.ic_wcl_scan_requested))
+	if (sc->mon_native_owned && (sc->scan.state != ATH11K_SCAN_IDLE || QWZ_WCL_SCAN_REQ(&sc->sc_ic)))
 		return 1;
 	return qwz_mon_no_credit(sc);
 }
@@ -1951,7 +1965,7 @@ qwz_mon_radio_rx_tick(struct qwz_softc *sc)
 	f.same_channel = sc->mon_freq != 0 && bss != NULL && bss->ni_chan != NULL && bss->ni_chan->ic_freq == sc->mon_freq;
 	f.supported = (sc->mon_radio_services & QWZ_RADIO_SVC_RX_PROMISC) != 0;
 	f.external_owner = sc->mon_active && (qwz_mon_flags & QWZ_MON_F_PROMISC);
-	f.scanning = sc->scan.state != ATH11K_SCAN_IDLE || sc->sc_ic.ic_wcl_scan_requested ||
+	f.scanning = sc->scan.state != ATH11K_SCAN_IDLE || QWZ_WCL_SCAN_REQ(&sc->sc_ic) ||
 	    sc->mon_dwell_inflight || sc->mon_dwell_submitting || sc->mon_radio_roc_busy;
 	f.credits = f.ready && qwz_mon_radio_credit_ready(sc);
 	struct qwz_radio_rx_state *s = &sc->mon_radio_rx;
@@ -2042,7 +2056,7 @@ qwz_mon_native_tx_ready(void)
 {
 	struct qwz_softc *sc = qwz_mon_sc;
 	if (sc == NULL || !sc->mon_active || sc->mon_coex_halt || sc->mon_scanfix.busy ||	/* W9: nothing is sent while the cell is being put back */
-	    sc->scan.state != ATH11K_SCAN_IDLE || sc->sc_ic.ic_wcl_scan_requested ||
+	    sc->scan.state != ATH11K_SCAN_IDLE || QWZ_WCL_SCAN_REQ(&sc->sc_ic) ||
 	    !sc->sc_monvif.is_up || qwz_mon_fw_unavail(sc) ||
 	    __atomic_load_n(&qwz_mon_native_rx, __ATOMIC_ACQUIRE) == NULL ||
 	    !__atomic_load_n(&sc->sc_awdl_addr_valid, __ATOMIC_ACQUIRE) ||
@@ -2357,13 +2371,13 @@ qwz_mon_reap(void *arg)
 	now = getnsecuptime();
 	/* W9 (qwz_scanfix.h): a station scan ended a moment ago beside a cell on the station's own channel: the task puts the cell back */
 	if (qwz_scanfix_due(&sc->mon_scanfix, qwz_nativescanfix > 0 && qwz_mon_native_same_channel_up(sc),
-	    sc->scan.state != ATH11K_SCAN_IDLE || sc->sc_ic.ic_wcl_scan_requested, now)) {
+	    sc->scan.state != ATH11K_SCAN_IDLE || QWZ_WCL_SCAN_REQ(&sc->sc_ic), now)) {
 		__atomic_fetch_or(&sc->mon_coex_task_why, 16, __ATOMIC_ACQ_REL);
 		task_add(systq, &sc->mon_coex_task);
 	}
 	home_listen = qwz_mon_home_listen(sc);
 	if (sc->mon_coex && qwz_moncoexdwell > 0 &&
-	    sc->scan.state == ATH11K_SCAN_IDLE && !sc->sc_ic.ic_wcl_scan_requested &&
+	    sc->scan.state == ATH11K_SCAN_IDLE && !QWZ_WCL_SCAN_REQ(&sc->sc_ic) &&
 	    !sc->mon_dwell_submitting && sc->sc_ic.ic_bss != NULL && sc->sc_ic.ic_bss->ni_chan != NULL &&
 	    (sc->sc_ic.ic_bss->ni_chan->ic_freq != sc->mon_freq || home_listen)) {
 		/* F2e: the next visit to the cell's channel is due; the scan command is sent by the task (it may wait for a WMI credit) */
@@ -3679,7 +3693,7 @@ qwz_mon_dwell_task_fn(void *arg)
 	if (sc == NULL || sc != qwz_mon_sc || !sc->mon_dwell_inflight || sc->mon_dwell_submitting)
 		return;
 	if (!sc->mon_active || !sc->mon_coex || sc->mon_coex_halt || qwz_moncoexdwell <= 0 ||
-	    sc->scan.state != ATH11K_SCAN_IDLE || sc->sc_ic.ic_wcl_scan_requested) {
+	    sc->scan.state != ATH11K_SCAN_IDLE || QWZ_WCL_SCAN_REQ(&sc->sc_ic)) {
 		sc->mon_dwell_inflight = 0;
 		sc->mon_dwell_onchannel = 0;
 		return;
@@ -4002,7 +4016,7 @@ qwz_mon_scanfix_run(struct qwz_softc *sc)
 
 	if (level == 0 || !qwz_mon_native_same_channel_up(sc) || qwz_mon_fw_unavail(sc))
 		return;	/* switched off meanwhile, or the cell is gone or on another channel: nothing to put back */
-	if (sc->scan.state != ATH11K_SCAN_IDLE || sc->sc_ic.ic_wcl_scan_requested || sc->mon_coex_setup || sc->mon_coex_halt ||
+	if (sc->scan.state != ATH11K_SCAN_IDLE || QWZ_WCL_SCAN_REQ(&sc->sc_ic) || sc->mon_coex_setup || sc->mon_coex_halt ||
 	    rw_enter(&sc->ioctl_rwl, RW_WRITE | RW_NOSLEEP) != 0) {
 		qwz_scanfix_defer(s, getnsecuptime());
 		return;
@@ -4126,7 +4140,7 @@ qwz_mon_native_auto_allowed(struct qwz_softc *sc)
 	    sc->ns_nstate == IEEE80211_S_RUN &&
 	    sc->sc_ic.ic_bss != NULL && sc->sc_ic.ic_bss->ni_chan != NULL &&
 	    (!sc->sc_ic.ic_bss->ni_rsnprotos || sc->sc_ic.ic_bss->ni_port_valid) &&
-	    !sc->sc_ic.ic_wcl_scan_requested && !(sc->sc_ic.ic_flags & IEEE80211_F_BGSCAN) &&
+	    !QWZ_WCL_SCAN_REQ(&sc->sc_ic) && !(sc->sc_ic.ic_flags & IEEE80211_F_BGSCAN) &&
 	    sc->scan.state == ATH11K_SCAN_IDLE;
 }
 
@@ -4209,7 +4223,7 @@ qwz_mon_native_auto_tick(void)
 		const struct ieee80211com *ic = &sc->sc_ic;
 		qwz_mon_native_state = ic->ic_state != IEEE80211_S_RUN ? "waiting-for-wifi" :
 		    !sc->sc_awdl_addr_valid ? "waiting-for-address" :
-		    sc->scan.state != ATH11K_SCAN_IDLE || ic->ic_wcl_scan_requested || (ic->ic_flags & IEEE80211_F_BGSCAN) ? "waiting-for-scan" :
+		    sc->scan.state != ATH11K_SCAN_IDLE || QWZ_WCL_SCAN_REQ(ic) || (ic->ic_flags & IEEE80211_F_BGSCAN) ? "waiting-for-scan" :
 		    ic->ic_bss && ic->ic_bss->ni_rsnprotos && !ic->ic_bss->ni_port_valid ? "waiting-for-authorization" : "waiting-for-device";
 		return;
 	}
