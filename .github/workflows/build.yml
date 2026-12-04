@@ -102,7 +102,7 @@ jobs:
           Security: OpenCore refuses unsigned kexts unless AMFI is relaxed, e.g.
           amfi_get_out_of_my_way=0x1 amfi=0x80.
 
-          Details, limits and diagnostics: AGENTS.md and README.md in the repository.
+          Details and known limits: README.md in the repository.
           TXT
 
           # One release asset, named by version so a rebuild replaces it instead of
