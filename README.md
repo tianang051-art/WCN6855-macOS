@@ -13,7 +13,17 @@ Two drivers live in this repository, each in its own directory with its own lice
 | [`wifi/`](wifi/) | `AirportWCN6855.kext` | Native macOS Wi-Fi driver via Apple's `IO80211Family` + `IOSkywalkFamily`, with native `awdl0` interface for AirDrop |
 | [`bluetooth/`](bluetooth/) | `BluetoothWCN6855.kext` (+ patched `BlueToolFixup.kext` & `IntelBTPatcher.kext`) | USB firmware loader for WCN6855 Bluetooth + Continuity LE advertising companion kexts |
 
-> **Note:** `BlueToolFixup.kext` and `IntelBTPatcher.kext` must be the Continuity-patched builds (from [`bluetooth/`](bluetooth/) or [Marc051297/WCN7850-macOS Releases](https://github.com/Marc051297/WCN7850-macOS/releases)), not stock Acidanthera / OpenIntelWireless releases.
+> **Note:** `BlueToolFixup.kext` and `IntelBTPatcher.kext` must be the Continuity-patched builds from this repository's [Releases](https://github.com/tianang051-art/WCN6855-macOS/releases), not stock Acidanthera / OpenIntelWireless releases.
+
+## Download
+
+Every push to `main` refreshes the rolling prerelease; a `v*` tag cuts a real
+release. Both carry the same four kexts — `AirportWCN6855.kext`,
+`BluetoothWCN6855.kext`, `BlueToolFixup.kext`, `IntelBTPatcher.kext` — plus an
+`INSTALL.txt` with the `Kernel → Add` entries and the boot arguments they expect.
+Take all four from the same build: the two Lilu plug-ins are patched in this tree
+and mismatched copies are the usual cause of "AirDrop works one way".
+
 
 ## Feature Status
 
@@ -107,19 +117,39 @@ Requires macOS with Xcode Command Line Tools, `git`, `curl`, and `python3`:
 ```bash
 cd wifi
 scripts/fetch-firmware.sh
-PRODUCT=AirportWCN6855 ./build.sh
+PRODUCT=AirportWCN6855 ./build.sh     # or omit PRODUCT to also build QwzMac.kext
 ```
 
 Output: `wifi/build/AirportWCN6855.kext`.
 
 ### Bluetooth (`BluetoothWCN6855.kext` + Companion Kexts)
 
-Building `BlueToolFixup.kext` and `IntelBTPatcher.kext` requires full Xcode (`xcodebuild`):
+`BluetoothWCN6855.kext` builds with the command line tools alone:
 
 ```bash
 cd bluetooth
-bash scripts/build-continuity.sh
+scripts/fetch-firmware.sh
+./build.sh                            # -> build/BluetoothWCN6855.kext
 ```
+
+`BlueToolFixup.kext` and `IntelBTPatcher.kext` are upstream Xcode projects with
+this tree's patches applied, so they need full Xcode (`xcodebuild`):
+
+```bash
+cd bluetooth
+scripts/build-bluetoolfixup.sh        # -> build/BlueToolFixup.kext
+scripts/build-intelbtpatcher.sh       # -> build/IntelBTPatcher.kext
+```
+
+`bash bluetooth/scripts/build-continuity.sh` runs the firmware fetch, all three
+builds and the packaging in one go.
+
+### Automation
+
+`.github/workflows/build.yml` builds the four shipped kexts (plus `QwzMac.kext`,
+which is compiled but not shipped) on an Intel runner with the macOS 26 SDK, then
+publishes them: a `v*` tag creates a release, `main` refreshes a rolling
+prerelease, pull requests build only.
 
 ### Host Unit Tests
 
