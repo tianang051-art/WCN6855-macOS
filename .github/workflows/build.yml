@@ -178,11 +178,15 @@ jobs:
 
           # Everything here goes through the REST API rather than the `gh release`
           # porcelain, because of drafts. An upload that dies half way leaves a
-          # draft release behind, and a draft answers 404 to the "get release by
-          # tag" lookup the porcelain uses -- so the next run concluded the
-          # release did not exist, tried to create it, and failed on the tag.
-          # That is why v0.0.2 sat unpublished. `gh api` sees drafts.
-          ID=$(gh api "$API/releases/tags/$TAG" --jq '.id' 2>/dev/null || true)
+          # draft release behind, and /releases/tags/<tag> answers 404 for a draft
+          # -- so `gh release view` concluded the release did not exist, and the
+          # next step tried to create one whose tag was already taken. That is why
+          # v0.0.2 existed in the API and not on the page. The list endpoint does
+          # return drafts, so the tag is looked up there.
+          ID=$(gh api "$API/releases?per_page=100" --paginate \
+                 --jq '.[] | "\(.tag_name) \(.id)"' |
+               awk -v t="$TAG" '$1 == t { print $2; exit }')
+          case "${ID:-}" in '' | *[!0-9]*) ID="" ;; esac
 
           if [ -n "${ID:-}" ]; then
             echo "$TAG already exists (id $ID); its assets will be replaced"
