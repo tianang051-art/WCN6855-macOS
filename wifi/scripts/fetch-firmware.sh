@@ -12,7 +12,10 @@ DL=firmware/dl
 mkdir -p "$DL"
 
 fetch() {  # fetch <path in linux-firmware> <local name>
-  [ -s "$DL/$2" ] || curl -fsSL -o "$DL/$2" "$BASE/$1"
+  # gitlab.com is a single point of failure here, and one dropped connection
+  # aborts the whole build; retry before giving up.
+  [ -s "$DL/$2" ] || curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
+    -o "$DL/$2" "$BASE/$1"
 }
 fetch ath11k/WCN6855/hw2.0/amss.bin    qwx-wcn6855-hw2.0-amss
 fetch ath11k/WCN6855/hw2.0/m3.bin      qwx-wcn6855-hw2.0-m3

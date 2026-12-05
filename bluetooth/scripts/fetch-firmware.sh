@@ -11,7 +11,10 @@ BASE=https://gitlab.com/kernel-firmware/linux-firmware/-/raw/$TAG
 DL=firmware/dl
 mkdir -p "$DL"
 
-fetch() { [ -s "$DL/$2" ] || curl -fsSL -o "$DL/$2" "$BASE/$1"; }
+# --retry: gitlab.com drops connections often enough that a single failure
+# should not abort a build.
+fetch() { [ -s "$DL/$2" ] || curl -fsSL --retry 5 --retry-delay 3 --retry-all-errors \
+  -o "$DL/$2" "$BASE/$1"; }
 # WCN785x (ROM 0x00190200)
 fetch qca/rampatch_usb_00190200.bin rampatch_usb_00190200.bin
 for v in "" _0104 _0106 _0108 _0109 _010a _010c _010e _0110 _0111 _0112; do
