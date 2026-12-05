@@ -172,22 +172,47 @@ jobs:
           TITLE: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'Rolling build (main)' }}
         run: |
           set -euo pipefail
-          flags=()
-          case "$TAG" in rolling) flags+=(--prerelease);; esac
+          API="repos/$GITHUB_REPOSITORY"
+          PRE=false
+          [ "$TAG" = rolling ] && PRE=true
 
-          if gh release view "$TAG" >/dev/null 2>&1; then
+          # Everything here goes through the REST API rather than the `gh release`
+          # porcelain, because of drafts. An upload that dies half way leaves a
+          # draft release behind, and a draft answers 404 to the "get release by
+          # tag" lookup the porcelain uses -- so the next run concluded the
+          # release did not exist, tried to create it, and failed on the tag.
+          # That is why v0.0.2 sat unpublished. `gh api` sees drafts.
+          ID=$(gh api "$API/releases/tags/$TAG" --jq '.id' 2>/dev/null || true)
+
+          if [ -n "${ID:-}" ]; then
+            echo "$TAG already exists (id $ID); its assets will be replaced"
             # Assets are replaced, not accumulated: a version bump renames the zip
             # and the old one has to go, or the page slowly fills with dead builds.
-            gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" \
-                --jq '.assets[] | "\(.id) \(.name)"' |
-              while read -r id name; do
-                [ -n "$name" ] || continue
-                echo "removing old asset $name"
-                gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id"
+            gh api "$API/releases/$ID/assets" --paginate \
+                --jq '.[] | "\(.id) \(.name)"' |
+              while read -r aid aname; do
+                [ -n "$aname" ] || continue
+                echo "removing old asset $aname"
+                gh api -X DELETE "$API/releases/assets/$aid"
               done
-            gh release upload "$TAG" "dist/$ASSET" --clobber
-            gh release edit "$TAG" --title "$TITLE" --notes-file dist/RELEASE-NOTES.md ${flags[@]+"${flags[@]}"}
           else
-            gh release create "$TAG" "dist/$ASSET" --title "$TITLE" \
-              --notes-file dist/RELEASE-NOTES.md ${flags[@]+"${flags[@]}"}
+            echo "$TAG does not exist; creating it as a draft"
+            # Draft first, publish last: a release that is visible for the few
+            # seconds before its asset lands looks broken to whoever clicks it.
+            ID=$(gh api -X POST "$API/releases" \
+                   -f "tag_name=$TAG" -f "target_commitish=$GITHUB_SHA" \
+                   -f "name=$TITLE" -F draft=true -F prerelease=$PRE \
+                   --jq '.id')
           fi
+
+          # gh's uploader handles draft releases fine even by tag name; only the
+          # create/view path was draft-blind, which is what the lookup above fixes.
+          gh release upload "$TAG" "dist/$ASSET" --clobber
+
+          # Body is generated from the kext versions plus the changelog's
+          # Unreleased section, so the page and the repository cannot disagree.
+          gh api -X PATCH "$API/releases/$ID" \
+            -f "name=$TITLE" \
+            -f "body=$(cat dist/RELEASE-NOTES.md)" \
+            -F draft=false -F prerelease=$PRE >/dev/null
+          echo "published $TAG with $ASSET"
