@@ -1885,6 +1885,16 @@ static qwz_mon_native_rx_fn qwz_mon_native_rx;
 static void *qwz_mon_native_rx_arg;
 static qwz_mon_native_plan_fn qwz_mon_native_plan;	/* AL (aligned visits) */
 static void *qwz_mon_native_plan_arg;
+static int qwz_mon_native_peers;			/* IV: peers holding our timing, see qwz_mon_set_native_peers() */
+
+void
+qwz_mon_set_native_peers(int count)
+{
+	const int was = __atomic_exchange_n(&qwz_mon_native_peers, count, __ATOMIC_ACQ_REL);
+
+	if (count > 0 && was <= 0)
+		qwz_mon_native_activity(1);	/* a peer that has our timing is listening: leave the idle profile now */
+}
 
 void
 qwz_mon_set_native_plan(qwz_mon_native_plan_fn fn, void *arg)
@@ -2320,6 +2330,12 @@ qwz_mon_dwell_plan(struct qwz_softc *sc, uint64_t now)
  * QWZ_MON_IDLE_REST_NS on the station channel. Queued, resent or just-transferred data (qwz_mon_native_activity)
  * restores the configured profile and the aligned visits of qwz_mon_dwell_plan at once, and cuts a pending idle
  * rest short. Same-channel cells (qwz_mon_home_listen) are unaffected: they cost the station nothing.
+ *
+ * The sparse profile is for an AWDL instance with no peer at all. A peer that has our timing (qwz_mon_set_native_peers)
+ * is also listening for us, and 64 ms out of every 940 -- 6% of the time, on a schedule that drifts against the peer's
+ * 16-slot availability window -- is not enough to stay in its table: the iPhone drops the Mac, and AirDrop works one way
+ * only, the Mac still seeing the iPhone it can receive from. Measured: at 0.2 data frames/s the iPhone listed nothing;
+ * with the configured 100/100 profile the same link listed the Mac within seconds. So any peer at all holds IV off.
  */
 #define QWZ_MON_IDLE_DWELL_MS	64
 #define QWZ_MON_IDLE_REST_NS	940000000ULL
@@ -2332,6 +2348,8 @@ qwz_mon_idle_now(struct qwz_softc *sc, uint64_t now)
 
 	if (qwz_nativeidlevisit <= 0)
 		return 0;
+	if (__atomic_load_n(&qwz_mon_native_peers, __ATOMIC_ACQUIRE) > 0)
+		return 0;			/* IV: a peer holds our timing and is waiting for us */
 	if (last == 0)
 		return 1;			/* never any demand since the cell started */
 	if (now < last)
@@ -2447,11 +2465,12 @@ qwz_mon_reap(void *arg)
 			printf("qwz: mon: native scan: beacons/probe responses handed %u rssi %d..%d dBm\n",
 			    sc->mon_stats.coex_scan_mgmt, sc->mon_stats.coex_scan_rssi_min, sc->mon_stats.coex_scan_rssi_max);
 		if (sc->mon_coex && (qwz_moncoexdwell > 0 || sc->mon_stats.dwell_start))	/* F2e */
-			printf("qwz: mon: coex: dwell: asked %u onchan %u done %u fail %u lost %u; dwell %d ms rest %d ms; freq %u wrongfreq %u lastvisit %u ms ready %d; aligned %u deferred %u align %d; idle %u wake %u idlevisit %d\n", sc->mon_stats.dwell_start,
+			printf("qwz: mon: coex: dwell: asked %u onchan %u done %u fail %u lost %u; dwell %d ms rest %d ms; freq %u wrongfreq %u lastvisit %u ms ready %d; aligned %u deferred %u align %d; idle %u wake %u idlevisit %d peers %d\n", sc->mon_stats.dwell_start,
 			    sc->mon_stats.dwell_onchan, sc->mon_stats.dwell_done, sc->mon_stats.dwell_fail, sc->mon_stats.dwell_lost, qwz_moncoexdwell, qwz_moncoexrest,
 			    sc->mon_stats.dwell_lastfreq, sc->mon_stats.dwell_wrongfreq, sc->mon_stats.dwell_lastms, sc->mon_dwell_onchannel,
 			    sc->mon_stats.dwell_aligned, sc->mon_stats.dwell_deferred, qwz_moncoexalign,
-			    sc->mon_stats.dwell_idle, sc->mon_stats.dwell_wake, qwz_nativeidlevisit);	/* AL, IV */
+			    sc->mon_stats.dwell_idle, sc->mon_stats.dwell_wake, qwz_nativeidlevisit,
+			    __atomic_load_n(&qwz_mon_native_peers, __ATOMIC_ACQUIRE));	/* AL, IV */
 		if (sc->mon_coex)	/* K6 (K6-1): the WBM error ring tap, adjacent additive line */
 			printf("qwz: mon: coex: wbm counters taken %u skipped %u badhdr %u wbm_err %u; moncoexwbm %d\n",
 			    sc->mon_stats.coex_wbm_taken, sc->mon_stats.coex_wbm_skipped, sc->mon_stats.coex_wbm_badhdr, sc->mon_stats.wbm_err, qwz_moncoexwbm);

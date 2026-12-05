@@ -197,6 +197,14 @@ void	qwz_mon_set_native_rx(qwz_mon_native_rx_fn fn, void *arg);
  */
 typedef int (*qwz_mon_native_plan_fn)(void *arg, uint32_t *delay_us, uint32_t *run_us);
 void	qwz_mon_set_native_plan(qwz_mon_native_plan_fn fn, void *arg);
+/*
+ * IV (idle visits): how many native peers currently hold a known schedule with this AWDL instance. Any non-zero value keeps
+ * the configured dwell/rest profile: a peer that has our timing is also listening for us, and a station that shows up on the
+ * cell's channel only once a second falls out of that peer's table -- AirDrop then works one way only (the Mac still sees the
+ * iPhone, the iPhone no longer sees the Mac). Sparse idle visits are for an AWDL instance with no peer at all. Called from
+ * the AWDL radio timer every 50 ms; plain store, no wake-up of its own.
+ */
+void	qwz_mon_set_native_peers(int count);
 extern int qwz_moncoexalign;
 /* F2: free transmit slots on the cell for data frames right now (0 when no cell, the firmware is unavailable or TX is blocked). */
 int	qwz_mon_tx_room(void);

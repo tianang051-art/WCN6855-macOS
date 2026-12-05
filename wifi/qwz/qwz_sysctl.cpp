@@ -855,7 +855,7 @@ SYSCTL_INT(_debug_qwz, OID_AUTO, monfmt, CTLFLAG_RW | CTLFLAG_LOCKED,
 SYSCTL_INT(_debug_qwz, OID_AUTO, nativepeerpause, CTLFLAG_RW | CTLFLAG_LOCKED,
     &qwz_nativepeerpause, 0, "Native AWDL calibrated destination holds: 1 on (default), 0 bypass; does not discard frames or stop observations");
 SYSCTL_INT(_debug_qwz, OID_AUTO, nativeidlevisit, CTLFLAG_RW | CTLFLAG_LOCKED,
-    &qwz_nativeidlevisit, 0, "IV: 1 = with no native AWDL data demand, visit another channel for 64 ms after at least 940 ms on the station channel instead of the continuous 100/100 profile; queued or recent data wakes a visit immediately and restores moncoexdwell/rest plus aligned visits for 1.5 s; 0 = the old fixed profile; read live");
+    &qwz_nativeidlevisit, 0, "IV: 1 = with no native AWDL data demand AND no peer holding our timing, visit another channel for 64 ms after at least 940 ms on the station channel instead of the continuous 100/100 profile; queued or recent data, or any timed peer, restores moncoexdwell/rest plus aligned visits; 0 = always the fixed profile; read live");
 SYSCTL_PROC(_debug_qwz, OID_AUTO, nativefmt, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     NULL, 0, qwz_sysctl_nativefmt, "I", "Native bulk WMI rate profile disabled after firmware crashes; only 0 is accepted");
 SYSCTL_INT(_debug_qwz, OID_AUTO, rssisigned, CTLFLAG_RW | CTLFLAG_LOCKED,

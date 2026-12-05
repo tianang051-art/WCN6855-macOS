@@ -111,6 +111,7 @@ void AirportItlwm::awdlNativeRadioStart()
 void AirportItlwm::awdlNativeRadioStop()
 {
 	awdlNativePeerTiming.clearPeers();
+	qwz_mon_set_native_peers(0);	/* IV: no peer holds our timing once the radio is gone */
 	qwz_mon_set_native_plan(nullptr, nullptr);	/* AL */
 	qwz_mon_set_native_rx(nullptr, nullptr);
 	if (fHalService != nullptr)
@@ -299,6 +300,8 @@ void AirportItlwm::awdlNativeTimerFired(OSObject *owner, IOTimerEventSource *)
 	}
 	const uint64_t now = nowUS();
 	bool pending = false;
+	// IV: the monitor keeps a peer that holds our timing from being left out on a sparse schedule.
+	qwz_mon_set_native_peers(int(self->awdlNativePeerTiming.known(now)));
 	if (cell > 0)
 		st.cellTimerTicks++;
 	if (cell > 0 && qwz_mon_native_tx_ready()) {
