@@ -68,6 +68,7 @@ extern int qwz_celldata;
 /* W6. debug.qwz.nativesamechan: where the AirDrop radio starts by itself when no channel was chosen with debug.qwz.mon. 0 (default) = channel 149, visited in turns beside the station, as up to w5; 1 = on the station's own channel when that is 44 or 149, as a 20 MHz cell on the primary channel: the radio then never changes channel and every visit is saved; 2 = the same with the cell's vdev started on a copy of the station's channel setting (the K6 form); on any other station channel 1 and 2 behave as 0. Starts as the qwzawdlsamechan=N boot argument says; read at each start of the cell. Defined in qwz_sysctl.cpp.
  * debug.qwz.rangedump (evidence for Apple Watch unlock): 1 = the first bytes of a ranging request macOS sends (ENABLE, START, CAPS) are shown in the log ring with the line that says the request is unsupported, so that their layout can be read; never for AUTHENTICATE, which carries a key; 0 (default) = the line only. No ranging request is implemented either way. */
 extern int qwz_nativesamechan, qwz_rangedump;
+extern int qwz_dpstat;	/* DPSTAT: 1 = collect per-IRQ/RX/TX timing and RX inter-arrival histogram; 0 = off (default, zero clock reads on hot path) */
 /* W7: request promiscuous management reception during real scans when native
  * AWDL shares the associated primary channel. 0 restores w6. Boot argument
  * qwzawdlscanrx=0 disables; debug.qwz.nativescanpromisc changes it live. */

@@ -1079,6 +1079,19 @@ unsupported_wcn6855_soc:
 		    qwz_wpa3 ? "on" : "off", qwz_wpa3 ? "given" : "not given");
 	}
 
+	{
+		int samechan = 0;
+		if (PE_parse_boot_argn("qwzawdlsamechan", &samechan, sizeof(samechan))) {
+			if (samechan < 0)
+				samechan = 0;
+			else if (samechan > 2)
+				samechan = 2;
+			qwz_nativesamechan = samechan;
+			qwz_log("qwz: awdl: qwzawdlsamechan=%d from boot-args\n",
+			    qwz_nativesamechan);
+		}
+	}
+
 	ic->ic_sup_rates[IEEE80211_MODE_11A] = ieee80211_std_rateset_11a;
 	ic->ic_sup_rates[IEEE80211_MODE_11B] = ieee80211_std_rateset_11b;
 	ic->ic_sup_rates[IEEE80211_MODE_11G] = ieee80211_std_rateset_11g;
@@ -4196,7 +4209,8 @@ qwz_pci_intr(void *arg)
 	struct qwz_softc *sc = (struct qwz_softc *)((void *)psc);
 	uint32_t ee, state;
 	int ret = 0;
-	const uint64_t dpstat_t0 = getnsecuptime();	/* DPSTAT */
+	const int dpstat_on = __atomic_load_n(&qwz_dpstat, __ATOMIC_RELAXED);
+	const uint64_t dpstat_t0 = dpstat_on ? getnsecuptime() : 0;	/* DPSTAT */
 
 	/*
 	 * Interrupts can trigger before mhi_start() during boot if the device
@@ -4274,10 +4288,12 @@ qwz_pci_intr(void *arg)
 	}
 
 	/* DPSTAT: what one interrupt costs us, and how often it had work at all. */
-	__atomic_fetch_add(&sc->dp_stats.intr_calls, 1, __ATOMIC_RELAXED);
-	__atomic_fetch_add(&sc->dp_stats.intr_ns, getnsecuptime() - dpstat_t0, __ATOMIC_RELAXED);
-	if (ret)
-		__atomic_fetch_add(&sc->dp_stats.intr_work, 1, __ATOMIC_RELAXED);
+	if (dpstat_on) {
+		__atomic_fetch_add(&sc->dp_stats.intr_calls, 1, __ATOMIC_RELAXED);
+		__atomic_fetch_add(&sc->dp_stats.intr_ns, getnsecuptime() - dpstat_t0, __ATOMIC_RELAXED);
+		if (ret)
+			__atomic_fetch_add(&sc->dp_stats.intr_work, 1, __ATOMIC_RELAXED);
+	}
 
 	return ret;
 }

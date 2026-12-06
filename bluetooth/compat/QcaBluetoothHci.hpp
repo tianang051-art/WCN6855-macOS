@@ -49,8 +49,12 @@ inline const char *gateReason(BuildGate gate) {
     return "unknown";
 }
 inline bool targetDevice(uint32_t vendor, uint32_t product) {
-    // Start with the board that has actual firmware/pairing evidence.
-    return vendor == 0x0489 && product == 0xe10a;
+    // Qualcomm WCN7850 and WCN6855 USB Bluetooth controllers.
+    return (vendor == 0x0489 && (product == 0xe10a || product == 0xe0c8 ||
+                                 product == 0xe0d0 || product == 0xe0e2)) ||
+           (vendor == 0x04ca && product == 0x3a26) ||
+           (vendor == 0x0cf3 && product == 0xe600) ||
+           (vendor == 0x13d3 && (product == 0x3566 || product == 0x3567));
 }
 inline bool command(const uint8_t *bytes, size_t size) {
     return bytes && size >= 3 && size == size_t(bytes[2]) + 3;

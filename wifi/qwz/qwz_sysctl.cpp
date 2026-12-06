@@ -48,6 +48,7 @@ int qwz_monreap = 0, qwz_hintfix = 1;	/* K2c: debug.qwz.monreap (0 = off = K2b, 
 int qwz_monfmt = 0;		/* K4 (M1): debug.qwz.monfmt, see qwz_life.h */
 int qwz_nativepeerpause = 1;
 int qwz_nativeidlevisit = 1;	/* IV: debug.qwz.nativeidlevisit, sparse idle AWDL visits instead of 50% off-channel time */
+int qwz_dpstat = 0;		/* DPSTAT: debug.qwz.dpstat, 1 = collect per-IRQ/RX/TX timing & RX gap histogram; 0 = off */
 int qwz_moncoexalign = 130;	/* AL (aligned visits): the longest visit timed to a receiver's schedule, ms; 0 = off; read live */
 int qwz_nativeresend = 6, qwz_monrate = 24, qwz_regcc = 1;	/* f2u: debug.qwz.nativeresend, debug.qwz.monrate (24 since f2v: run on hardware 2026-11-15), debug.qwz.regcc, see qwz_life.h */
 int qwz_nativescanrest = 120;	/* f2v (SD): debug.qwz.nativescanrest, see qwz_life.h */
@@ -856,6 +857,8 @@ SYSCTL_INT(_debug_qwz, OID_AUTO, nativepeerpause, CTLFLAG_RW | CTLFLAG_LOCKED,
     &qwz_nativepeerpause, 0, "Native AWDL calibrated destination holds: 1 on (default), 0 bypass; does not discard frames or stop observations");
 SYSCTL_INT(_debug_qwz, OID_AUTO, nativeidlevisit, CTLFLAG_RW | CTLFLAG_LOCKED,
     &qwz_nativeidlevisit, 0, "IV: 1 = with no native AWDL data demand AND no peer holding our timing, visit another channel for 64 ms after at least 940 ms on the station channel instead of the continuous 100/100 profile; queued or recent data, or any timed peer, restores moncoexdwell/rest plus aligned visits; 0 = always the fixed profile; read live");
+SYSCTL_INT(_debug_qwz, OID_AUTO, dpstat, CTLFLAG_RW | CTLFLAG_LOCKED,
+    &qwz_dpstat, 0, "DPSTAT: 1 = collect per-interrupt/RX/TX timing and RX inter-arrival histogram; 0 = off (default, avoids hot-path clock reads); read live");
 SYSCTL_PROC(_debug_qwz, OID_AUTO, nativefmt, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED,
     NULL, 0, qwz_sysctl_nativefmt, "I", "Native bulk WMI rate profile disabled after firmware crashes; only 0 is accepted");
 SYSCTL_INT(_debug_qwz, OID_AUTO, rssisigned, CTLFLAG_RW | CTLFLAG_LOCKED,
@@ -1059,6 +1062,7 @@ qwz_sysctl_register(qwz_sysctl_start_fn start, void *arg)
 	sysctl_register_oid(&sysctl__debug_qwz_monfmt);
 	sysctl_register_oid(&sysctl__debug_qwz_nativepeerpause);
 	sysctl_register_oid(&sysctl__debug_qwz_nativeidlevisit);
+	sysctl_register_oid(&sysctl__debug_qwz_dpstat);
 	sysctl_register_oid(&sysctl__debug_qwz_nativefmt);
 	sysctl_register_oid(&sysctl__debug_qwz_rssisigned);
 	sysctl_register_oid(&sysctl__debug_qwz_beaconmeta);
@@ -1152,6 +1156,7 @@ qwz_sysctl_unregister(void)
 	sysctl_unregister_oid(&sysctl__debug_qwz_authfast);
 	sysctl_unregister_oid(&sysctl__debug_qwz_monfmt);
 	sysctl_unregister_oid(&sysctl__debug_qwz_nativeidlevisit);
+	sysctl_unregister_oid(&sysctl__debug_qwz_dpstat);
 	sysctl_unregister_oid(&sysctl__debug_qwz_nativepeerpause);
 	sysctl_unregister_oid(&sysctl__debug_qwz_nativefmt);
 	sysctl_unregister_oid(&sysctl__debug_qwz_rssisigned);

@@ -20,7 +20,8 @@ int main() {
     assert(!allowed(buildGate("xnu-12377.161.15.701.48~2/RELEASE_ARM64", "25G342")));
     assert(!allowed(buildGate("xnu-12377.161.15.701.48~2/RELEASE_X86_64_DEBUG", "25G342")));
     assert(allowed(buildGate(kernel, "")) && !allowed(buildGate(kernel, "26B118")));
-    assert(targetDevice(0x0489, 0xe10a) && !targetDevice(0x8087, 0xe10a) && !targetDevice(0x0489, 0xe10b));
+    assert(targetDevice(0x0489, 0xe10a) && targetDevice(0x04ca, 0x3a26) &&
+           !targetDevice(0x8087, 0xe10a) && !targetDevice(0x0489, 0xe10b));
     State state {};
     uint8_t params[28] = {0x36, 0x20, 25, 3};
     params[13] = 1;

@@ -773,6 +773,14 @@ qwz_watchdog(struct ifnet *ifp)
 
 	if (sc->mon_coex || sc->mon_coex_probe || sc->mon_radio_rx.lease)
 		qwz_mon_coex_probe(sc);
+
+	/*
+	 * Refresh net80211 BA inactivity timers even on a completely idle link
+	 * so hardware-offloaded REO/TX BA sessions never expire into DELBA
+	 * while no unicast RX frames are arriving.
+	 */
+	if (sc->sc_ic.ic_state == IEEE80211_S_RUN && sc->sc_ic.ic_bss != NULL)
+		ieee80211_ba_keepalive(sc->sc_ic.ic_bss, -1);
 	ieee80211_watchdog(ifp);
 }
 
@@ -16722,7 +16730,8 @@ qwz_dp_tx_completion_handler(struct qwz_softc *sc, int ring_id)
 	uint32_t *desc;
 	uint32_t msdu_id;
 	uint8_t mac_id;
-	const uint64_t dpstat_t0 = getnsecuptime();	/* DPSTAT */
+	const int dpstat_on = __atomic_load_n(&qwz_dpstat, __ATOMIC_RELAXED);
+	const uint64_t dpstat_t0 = dpstat_on ? getnsecuptime() : 0;	/* DPSTAT */
 	uint64_t dpstat_desc = 0, dpstat_tries = 0, dpstat_first = 0;
 #ifdef notyet
 	spin_lock_bh(&status_ring->lock);
@@ -16816,11 +16825,13 @@ qwz_dp_tx_completion_handler(struct qwz_softc *sc, int ring_id)
 	}
 
 	/* DPSTAT */
-	__atomic_fetch_add(&sc->dp_stats.tx_calls, 1, __ATOMIC_RELAXED);
-	__atomic_fetch_add(&sc->dp_stats.tx_ns, getnsecuptime() - dpstat_t0, __ATOMIC_RELAXED);
-	__atomic_fetch_add(&sc->dp_stats.tx_desc, dpstat_desc, __ATOMIC_RELAXED);
-	__atomic_fetch_add(&sc->dp_stats.tx_tries, dpstat_tries, __ATOMIC_RELAXED);
-	__atomic_fetch_add(&sc->dp_stats.tx_first, dpstat_first, __ATOMIC_RELAXED);
+	if (dpstat_on) {
+		__atomic_fetch_add(&sc->dp_stats.tx_calls, 1, __ATOMIC_RELAXED);
+		__atomic_fetch_add(&sc->dp_stats.tx_ns, getnsecuptime() - dpstat_t0, __ATOMIC_RELAXED);
+		__atomic_fetch_add(&sc->dp_stats.tx_desc, dpstat_desc, __ATOMIC_RELAXED);
+		__atomic_fetch_add(&sc->dp_stats.tx_tries, dpstat_tries, __ATOMIC_RELAXED);
+		__atomic_fetch_add(&sc->dp_stats.tx_first, dpstat_first, __ATOMIC_RELAXED);
+	}
 
 	return 0;
 }
@@ -18212,25 +18223,6 @@ qwz_dp_rx_deliver_msdu(struct qwz_softc *sc, struct qwz_rx_msdu *msdu)
 		    msdu->m, BPF_DIRECTION_IN);
 	}
 #endif
-	/*
-	 * Keep the net80211 BA inactivity timers alive. This driver reorders in
-	 * hardware (REO) and delivers through ieee80211_input(), so it never
-	 * reaches ieee80211_input_ba(), which is the only other place that
-	 * re-arms ba->ba_to. Without this the timer armed at ADDBA time fires a
-	 * DELBA on an otherwise healthy link and RX aggregation stays dead
-	 * until the next reassociation. Throttled: the RX path can run at
-	 * hundreds of thousands of frames per second.
-	 */
-	if (ni != NULL) {
-		const uint64_t ba_now = getnsecuptime();
-
-		if (ba_now - sc->ba_keepalive_ns >= 20000000ULL) {	/* 20 ms */
-			sc->ba_keepalive_ns = ba_now;
-			ieee80211_ba_keepalive(ni, -1);
-			__atomic_fetch_add(&sc->dp_stats.ba_keepalive, 1, __ATOMIC_RELAXED);
-		}
-	}
-
 	ieee80211_input(ifp, msdu->m, ni, &msdu->rxi);
 	ieee80211_release_node(ic, ni);
 }
@@ -18280,7 +18272,8 @@ qwz_dp_process_rx(struct qwz_softc *sc, int ring_id, int purge)
 	enum hal_reo_dest_ring_push_reason push_reason;
 	uint32_t cookie;
 	int i;
-	const uint64_t dpstat_t0 = getnsecuptime();	/* DPSTAT */
+	const int dpstat_on = __atomic_load_n(&qwz_dpstat, __ATOMIC_RELAXED);
+	const uint64_t dpstat_t0 = dpstat_on ? getnsecuptime() : 0;	/* DPSTAT */
 
 	for (i = 0; i < MAX_RADIOS; i++)
 		TAILQ_INIT(&msdu_list[i]);
@@ -18328,7 +18321,8 @@ try_again:
 			 * "no errors, few packets" from every other counter.
 			 */
 			__atomic_fetch_add(&sc->dp_stats.rx_drop_reason, 1, __ATOMIC_RELAXED);
-			sc->dp_stats.rx_drop_reason_last = (uint64_t)push_reason;
+			__atomic_store_n(&sc->dp_stats.rx_drop_reason_last,
+			    (uint64_t)push_reason, __ATOMIC_RELAXED);
 			continue;
 		}
 
@@ -18397,41 +18391,61 @@ try_again:
 		qwz_dp_rxbufs_replenish(sc, i, rx_ring, num_buffs_reaped[i],
 		    sc->hw_params.hal_params->rx_buf_rbm);
 	}
+	/*
+	 * Keep the net80211 BA inactivity timers alive once per RX batch
+	 * (throttled to 500 ms instead of per-MSDU 20 ms); qwz_watchdog()
+	 * also refreshes them every 1 s when the link is idle.
+	 */
+	if (!purge && sc->sc_ic.ic_state == IEEE80211_S_RUN &&
+	    sc->sc_ic.ic_bss != NULL) {
+		const uint64_t ba_now = getnsecuptime();
+
+		if (ba_now - sc->ba_keepalive_ns >= 500000000ULL) {	/* 500 ms */
+			sc->ba_keepalive_ns = ba_now;
+			ieee80211_ba_keepalive(sc->sc_ic.ic_bss, -1);
+			__atomic_fetch_add(&sc->dp_stats.ba_keepalive, 1, __ATOMIC_RELAXED);
+		}
+	}
 exit:
 	/* DPSTAT */
-	__atomic_fetch_add(&sc->dp_stats.rx_calls, 1, __ATOMIC_RELAXED);
-	__atomic_fetch_add(&sc->dp_stats.rx_ns, getnsecuptime() - dpstat_t0, __ATOMIC_RELAXED);
-	__atomic_fetch_add(&sc->dp_stats.rx_msdus, (uint64_t)total_msdu_reaped, __ATOMIC_RELAXED);
+	if (dpstat_on) {
+		const uint64_t dpstat_now = getnsecuptime();
 
-	/* RXGAP: how the receive stream is shaped in time. */
-	if (total_msdu_reaped) {
-		const uint64_t rxc_now = getnsecuptime();
-		const uint64_t rxc_prev = __atomic_exchange_n(&sc->dp_stats.rx_last_ns,
-		    rxc_now, __ATOMIC_RELAXED);
+		__atomic_fetch_add(&sc->dp_stats.rx_calls, 1, __ATOMIC_RELAXED);
+		__atomic_fetch_add(&sc->dp_stats.rx_ns, dpstat_now - dpstat_t0, __ATOMIC_RELAXED);
+		__atomic_fetch_add(&sc->dp_stats.rx_msdus, (uint64_t)total_msdu_reaped, __ATOMIC_RELAXED);
 
-		if ((uint64_t)total_msdu_reaped > sc->dp_stats.rx_per_call_max)
-			sc->dp_stats.rx_per_call_max = (uint64_t)total_msdu_reaped;
+		/* RXGAP: how the receive stream is shaped in time. */
+		if (total_msdu_reaped) {
+			const uint64_t rxc_prev = __atomic_exchange_n(&sc->dp_stats.rx_last_ns,
+			    dpstat_now, __ATOMIC_RELAXED);
+			uint64_t prev_max = __atomic_load_n(&sc->dp_stats.rx_per_call_max, __ATOMIC_RELAXED);
 
-		/* Skip gaps that are just the link idling between page loads. */
-		if (rxc_prev != 0 && rxc_now > rxc_prev &&
-		    rxc_now - rxc_prev < 100000000ULL) {
-			const uint64_t gap = rxc_now - rxc_prev;
-			unsigned int b;
+			if ((uint64_t)total_msdu_reaped > prev_max)
+				__atomic_store_n(&sc->dp_stats.rx_per_call_max,
+				    (uint64_t)total_msdu_reaped, __ATOMIC_RELAXED);
 
-			if (gap < 50000ULL)		b = 0;	/* < 50us  */
-			else if (gap < 100000ULL)	b = 1;	/* < 100us */
-			else if (gap < 250000ULL)	b = 2;	/* < 250us */
-			else if (gap < 500000ULL)	b = 3;	/* < 500us */
-			else if (gap < 1000000ULL)	b = 4;	/* < 1ms   */
-			else if (gap < 2000000ULL)	b = 5;	/* < 2ms   */
-			else if (gap < 4000000ULL)	b = 6;	/* < 4ms   */
-			else				b = 7;	/* >= 4ms  */
+			/* Skip gaps that are just the link idling between page loads. */
+			if (rxc_prev != 0 && dpstat_now > rxc_prev &&
+			    dpstat_now - rxc_prev < 100000000ULL) {
+				const uint64_t gap = dpstat_now - rxc_prev;
+				unsigned int b;
 
-			__atomic_fetch_add(&sc->dp_stats.rx_gap_hist[b], 1, __ATOMIC_RELAXED);
-			__atomic_fetch_add(&sc->dp_stats.rx_gap_n, 1, __ATOMIC_RELAXED);
-			__atomic_fetch_add(&sc->dp_stats.rx_gap_sum_ns, gap, __ATOMIC_RELAXED);
-			if (gap > sc->dp_stats.rx_gap_max_ns)
-				sc->dp_stats.rx_gap_max_ns = gap;
+				if (gap < 50000ULL)		b = 0;	/* < 50us  */
+				else if (gap < 100000ULL)	b = 1;	/* < 100us */
+				else if (gap < 250000ULL)	b = 2;	/* < 250us */
+				else if (gap < 500000ULL)	b = 3;	/* < 500us */
+				else if (gap < 1000000ULL)	b = 4;	/* < 1ms   */
+				else if (gap < 2000000ULL)	b = 5;	/* < 2ms   */
+				else if (gap < 4000000ULL)	b = 6;	/* < 4ms   */
+				else				b = 7;	/* >= 4ms  */
+
+				__atomic_fetch_add(&sc->dp_stats.rx_gap_hist[b], 1, __ATOMIC_RELAXED);
+				__atomic_fetch_add(&sc->dp_stats.rx_gap_n, 1, __ATOMIC_RELAXED);
+				__atomic_fetch_add(&sc->dp_stats.rx_gap_sum_ns, gap, __ATOMIC_RELAXED);
+				if (gap > __atomic_load_n(&sc->dp_stats.rx_gap_max_ns, __ATOMIC_RELAXED))
+					__atomic_store_n(&sc->dp_stats.rx_gap_max_ns, gap, __ATOMIC_RELAXED);
+			}
 		}
 	}
 

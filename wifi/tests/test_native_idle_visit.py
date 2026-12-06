@@ -28,7 +28,7 @@ idle = mon[start:end]
 assert 'qwz_mon_idle_now(struct qwz_softc *sc, uint64_t now)' in idle
 assert 'qwz_mon_native_activity(int active)' in idle
 
-decide_start = mon.index('\t\tif (!sc->mon_dwell_inflight && now >= sc->mon_dwell_next_ns) {\n\t\t\tint start = 0;')
+decide_start = mon.index('\t\tif (!sc->mon_dwell_inflight &&\n\t\t    now >= __atomic_load_n(&sc->mon_dwell_next_ns, __ATOMIC_RELAXED)) {\n\t\t\tint start = 0;')
 decide_end = mon.index('\t{\t/* K2c (C2), debug.qwz.monreap', decide_start)
 decide = mon[decide_start:decide_end]
 # Drop the closing brace of the enclosing `if (sc->mon_coex && ...)`: the block is wrapped in a function here.
@@ -62,6 +62,7 @@ struct qwz_softc {
 
 static struct qwz_softc *qwz_mon_sc;
 static int qwz_nativeidlevisit = 1;
+static int qwz_mon_native_peers = 0;
 static uint64_t clockNS = 0;
 static uint64_t getnsecuptime() { return clockNS; }
 

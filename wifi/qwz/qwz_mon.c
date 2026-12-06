@@ -2304,7 +2304,7 @@ qwz_mon_dwell_plan(struct qwz_softc *sc, uint64_t now)
 
 		if (sc->mon_dwell_ended_ns != 0 && now >= sc->mon_dwell_ended_ns &&
 		    now + wait_ns - sc->mon_dwell_ended_ns <= QWZ_MON_ALIGN_MAXGAP_NS) {
-			sc->mon_dwell_next_ns = now + wait_ns;
+			__atomic_store_n(&sc->mon_dwell_next_ns, now + wait_ns, __ATOMIC_RELAXED);
 			sc->mon_stats.dwell_deferred++;
 			return 0;
 		}
@@ -2369,9 +2369,9 @@ qwz_mon_native_activity(int active)
 	now = getnsecuptime();
 	__atomic_store_n(&sc->mon_native_activity_ns, now, __ATOMIC_RELEASE);
 	if (!sc->mon_dwell_inflight && !sc->mon_dwell_submitting &&
-	    sc->mon_dwell_next_ns > now + 20000000ULL) {
+	    __atomic_load_n(&sc->mon_dwell_next_ns, __ATOMIC_RELAXED) > now + 20000000ULL) {
 		/* An idle rest is running; the visit this data needs must not wait it out. */
-		sc->mon_dwell_next_ns = now;
+		__atomic_store_n(&sc->mon_dwell_next_ns, now, __ATOMIC_RELAXED);
 		__atomic_fetch_add(&sc->mon_stats.dwell_wake, 1, __ATOMIC_RELAXED);
 	}
 }
@@ -2404,7 +2404,8 @@ qwz_mon_reap(void *arg)
 			sc->mon_dwell_onchannel = 0;
 			sc->mon_stats.dwell_lost++;
 		}
-		if (!sc->mon_dwell_inflight && now >= sc->mon_dwell_next_ns) {
+		if (!sc->mon_dwell_inflight &&
+		    now >= __atomic_load_n(&sc->mon_dwell_next_ns, __ATOMIC_RELAXED)) {
 			int start = 0;
 
 			if (home_listen) {
@@ -3169,7 +3170,7 @@ k5_coex_guards_done:	/* K5 (L1-C2) */
 		sc->mon_dwell_inflight = 0;	/* F2e */
 		sc->mon_dwell_onchannel = 0;
 		sc->mon_dwell_arrived_ns = 0;
-		sc->mon_dwell_next_ns = 0;
+		__atomic_store_n(&sc->mon_dwell_next_ns, 0, __ATOMIC_RELAXED);
 		sc->mon_dwell_ended_ns = 0;	/* AL */
 		sc->mon_dwell_plan_ms = 0;
 		if (qwz_moncoexfilter == 3) {
@@ -3731,7 +3732,7 @@ qwz_mon_dwell_task_fn(void *arg)
 	if (ret) {
 		if (++sc->mon_stats.dwell_fail == 1)
 			printf("qwz: mon: coex: dwell: first visit not sent: %d\n", ret);
-		sc->mon_dwell_next_ns = getnsecuptime() + 300000000ULL;
+		__atomic_store_n(&sc->mon_dwell_next_ns, getnsecuptime() + 300000000ULL, __ATOMIC_RELAXED);
 		sc->mon_dwell_inflight = 0;
 		sc->mon_dwell_onchannel = 0;
 		return;
@@ -3820,7 +3821,9 @@ qwz_mon_dwell_event(struct qwz_softc *sc, uint32_t type, uint32_t freq, uint32_t
 	case WMI_SCAN_EVENT_DEQUEUED:
 		if (type == WMI_SCAN_EVENT_COMPLETED)
 			sc->mon_stats.dwell_done++;
-		sc->mon_dwell_next_ns = now + (uint64_t)qwz_mon_dwell_clamp(qwz_moncoexrest, 20, 5000) * 1000000ULL;
+		__atomic_store_n(&sc->mon_dwell_next_ns,
+		    now + (uint64_t)qwz_mon_dwell_clamp(qwz_moncoexrest, 20, 5000) * 1000000ULL,
+		    __ATOMIC_RELAXED);
 		sc->mon_dwell_ended_ns = now;	/* AL */
 		sc->mon_dwell_inflight = 0;
 		break;
