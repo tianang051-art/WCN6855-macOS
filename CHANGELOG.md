@@ -4,6 +4,22 @@ Releases are on the [Releases page](https://github.com/tianang051-art/WCN6855-ma
 
 ## Unreleased
 
+### Wi-Fi
+
+- **BA keepalive moved off the per-MSDU RX hot path and kept active on idle links.** `ieee80211_ba_keepalive()` now runs from `qwz_watchdog()` while associated (`IEEE80211_S_RUN`) instead of on every delivered MSDU in `qwz_dp_rx_deliver_msdu()`, eliminating hot-path clock reads while preventing hardware-offloaded REO/TX Block Ack sessions from expiring into DELBA when no unicast RX frames arrive.
+- **Data-path timing stats are now opt-in (`debug.qwz.dpstat`).** Per-interrupt, RX, and TX timing plus the RX inter-arrival histogram are gated behind the new live `debug.qwz.dpstat` sysctl (`0` by default), avoiding hot-path `getnsecuptime()` calls and atomic updates during normal operation.
+- **Atomic access for AWDL dwell scheduling.** Reads and writes of `mon_dwell_next_ns` in `qwz_mon.c` now use relaxed atomics.
+
+### AirDrop
+
+- **`qwzawdlsamechan` boot-arg parsing.** `if_qwz_pci.c` now reads `qwzawdlsamechan` (clamped to `0..2`) from `boot-args` at attach time to configure `qwz_nativesamechan`.
+
+### Bluetooth
+
+- **WCN6855 USB Bluetooth controller IDs added to `IntelBTPatcher`.** `QcaBluetoothHci::targetDevice()` now matches WCN6855 USB Bluetooth devices (`0x0489:0xe0c8/0xe0d0/0xe0e2`, `0x04ca:0x3a26`, `0x0cf3:0xe600`, `0x13d3:0x3566/0x3567`) in addition to WCN7850 (`0x0489:0xe10a`).
+
+## v0.0.2 (2026-12-05)
+
 Two defects fixed on hardware on 2026-12-04: Wi-Fi dropping to a crawl part-way through an association, and AirDrop being visible in one direction only. Both were verified after a reboot, on the same build.
 
 ### Wi-Fi
