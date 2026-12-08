@@ -143,6 +143,8 @@ int qwz_wmi_vdev_install_key(struct qwz_softc *,
 int qwz_dp_peer_rx_pn_replay_config(struct qwz_softc *, struct qwz_vif *,
     struct ieee80211_node *, struct ieee80211_key *, int);
 void qwz_setkey_clear(struct qwz_softc *);
+void qwz_ba_clear(struct qwz_softc *);
+void qwz_ba_watchdog_tick(struct qwz_softc *);
 void qwz_dp_stop_shadow_timers(struct qwz_softc *);
 void qwz_ce_stop_shadow_timers(struct qwz_softc *);
 int qwz_wmi_vdev_set_param_cmd(struct qwz_softc *, uint32_t, uint8_t,
@@ -434,13 +436,20 @@ qwz_mfp_leave(struct qwz_softc *sc)
 		ni->ni_unref_cb = NULL;
 }
 
+static inline struct taskq *
+qwz_ctrl_tq(struct qwz_softc *sc)
+{
+	return sc->sc_ctrlwq != NULL ? sc->sc_ctrlwq : systq;
+}
+
 void
 qwz_del_task_all(struct qwz_softc *sc)
 {
 	qwz_del_task(sc, sc->sc_nswq, &sc->newstate_task);
-	qwz_del_task(sc, systq, &sc->setkey_task);
+	qwz_del_task(sc, qwz_ctrl_tq(sc), &sc->setkey_task);
 	qwz_setkey_clear(sc);
-	qwz_del_task(sc, systq, &sc->ba_task);
+	qwz_del_task(sc, qwz_ctrl_tq(sc), &sc->ba_task);
+	qwz_ba_clear(sc);
 	qwz_del_task(sc, systq, &sc->bgscan_task);
 #ifndef __APPLE__
 	qwz_del_task(sc, systq, &sc->bgscan_done_task);
@@ -775,12 +784,11 @@ qwz_watchdog(struct ifnet *ifp)
 		qwz_mon_coex_probe(sc);
 
 	/*
-	 * Refresh net80211 BA inactivity timers even on a completely idle link
-	 * so hardware-offloaded REO/TX BA sessions never expire into DELBA
-	 * while no unicast RX frames are arriving.
+	 * Run the always-on zombie-BA self-healing detector while associated.
+	 * Software BA inactivity timers are disabled via IEEE80211_C_HW_BA.
 	 */
 	if (sc->sc_ic.ic_state == IEEE80211_S_RUN && sc->sc_ic.ic_bss != NULL)
-		ieee80211_ba_keepalive(sc->sc_ic.ic_bss, -1);
+		qwz_ba_watchdog_tick(sc);
 	ieee80211_watchdog(ifp);
 }
 
@@ -801,7 +809,7 @@ qwz_queue_setkey_cmd(struct ieee80211com *ic, struct ieee80211_node *ni,
 	a->cmd = cmd;
 	sc->setkey_cur = (sc->setkey_cur + 1) % nitems(sc->setkey_arg);
 	sc->setkey_nkeys++;
-	qwz_add_task(sc, systq, &sc->setkey_task);
+	qwz_add_task(sc, qwz_ctrl_tq(sc), &sc->setkey_task);
 	return EBUSY;
 }
 
@@ -1192,8 +1200,9 @@ qwz_newstate(struct ieee80211com *ic, enum ieee80211_state nstate, int arg)
 	    nstate != IEEE80211_S_AUTH)
 		return 0;
 	if (ic->ic_state == IEEE80211_S_RUN) {
-		qwz_del_task(sc, systq, &sc->ba_task);
-		qwz_del_task(sc, systq, &sc->setkey_task);
+		qwz_del_task(sc, qwz_ctrl_tq(sc), &sc->ba_task);
+		qwz_ba_clear(sc);
+		qwz_del_task(sc, qwz_ctrl_tq(sc), &sc->setkey_task);
 		qwz_setkey_clear(sc);
 
 		qwz_del_task(sc, systq, &sc->bgscan_task);
@@ -14189,6 +14198,12 @@ qwz_wmi_process_mgmt_tx_comp(struct qwz_softc *sc,
 		return;
 	}
 
+	const bool addba_resp = (tx_data->flags & QWZ_TXF_ADDBA_RESP) != 0;
+	const uint8_t addba_tid = tx_data->eid;
+	const uint32_t addba_gen = tx_data->ba_gen;
+
+	tx_data->flags = 0;
+
 	bus_dmamap_unload(sc->sc_dmat, tx_data->map);
 	m_freem(tx_data->m);
 	tx_data->m = NULL;
@@ -14202,8 +14217,22 @@ qwz_wmi_process_mgmt_tx_comp(struct qwz_softc *sc,
 			wakeup(&arvif->txmgmt.queued);
 	}
 
-	if (tx_compl_param->status != 0)
+	if (tx_compl_param->status != 0) {
 		ifp->if_oerrors++;
+		if (addba_resp && addba_gen == sc->ba_rx.gen &&
+		    ic->ic_state == IEEE80211_S_RUN &&
+		    ic->ic_bss != NULL && addba_tid < IEEE80211_NUM_TID &&
+		    ic->ic_bss->ni_rx_ba[addba_tid].ba_state == IEEE80211_BA_AGREED &&
+		    sc->ba_mon.addba_tx_retries < 4) {
+			sc->ba_mon.addba_tx_retries++;
+			qwz_log("qwz: ba: ADDBA Response tid %u TX failed (status %u, retry #%u) -> sending DELBA\n",
+			    (unsigned int)addba_tid,
+			    (unsigned int)tx_compl_param->status,
+			    sc->ba_mon.addba_tx_retries);
+			ieee80211_delba_request(ic, ic->ic_bss,
+			    IEEE80211_REASON_TIMEOUT, 0, addba_tid);
+		}
+	}
 
 	if (arvif->txmgmt.queued < nitems(arvif->txmgmt.data) - 1) {
 		sc->qfullmsk &= ~(1U << QWZ_MGMT_QUEUE_ID);
@@ -18391,20 +18420,10 @@ try_again:
 		qwz_dp_rxbufs_replenish(sc, i, rx_ring, num_buffs_reaped[i],
 		    sc->hw_params.hal_params->rx_buf_rbm);
 	}
-	/*
-	 * Keep the net80211 BA inactivity timers alive once per RX batch
-	 * (throttled to 500 ms instead of per-MSDU 20 ms); qwz_watchdog()
-	 * also refreshes them every 1 s when the link is idle.
-	 */
-	if (!purge && sc->sc_ic.ic_state == IEEE80211_S_RUN &&
-	    sc->sc_ic.ic_bss != NULL) {
-		const uint64_t ba_now = getnsecuptime();
-
-		if (ba_now - sc->ba_keepalive_ns >= 500000000ULL) {	/* 500 ms */
-			sc->ba_keepalive_ns = ba_now;
-			ieee80211_ba_keepalive(sc->sc_ic.ic_bss, -1);
-			__atomic_fetch_add(&sc->dp_stats.ba_keepalive, 1, __ATOMIC_RELAXED);
-		}
+	if (!purge && total_msdu_reaped > 0) {
+		__atomic_fetch_add(&sc->ba_mon.rx_msdus,
+		    (uint64_t)total_msdu_reaped, __ATOMIC_RELAXED);
+		__atomic_fetch_add(&sc->ba_mon.rx_batches, 1, __ATOMIC_RELAXED);
 	}
 exit:
 	/* DPSTAT */
@@ -26079,6 +26098,22 @@ qwz_peer_rx_tid_cleanup(struct qwz_softc *sc, struct ath11k_peer *peer)
 	}
 }
 
+static void
+qwz_dp_rx_tid_reo_update_cb(struct qwz_dp *dp, void *vaddr,
+    enum hal_reo_cmd_status status)
+{
+	struct dp_rx_tid *rx_tid = (struct dp_rx_tid *)vaddr;
+
+	if (status != HAL_REO_CMD_SUCCESS) {
+		if (dp != NULL && dp->sc != NULL)
+			__atomic_fetch_add(&dp->sc->ba_mon.reo_cmd_fails, 1,
+			    __ATOMIC_RELAXED);
+		qwz_log("qwz: reo: update rx queue tid %u failed (status %d)\n",
+		    rx_tid != NULL ? (unsigned int)rx_tid->tid : 255U,
+		    (int)status);
+	}
+}
+
 int
 qwz_peer_rx_tid_reo_update(struct qwz_softc *sc, struct ath11k_peer *peer,
     struct dp_rx_tid *rx_tid, uint32_t ba_win_sz, uint16_t ssn,
@@ -26099,7 +26134,7 @@ qwz_peer_rx_tid_reo_update(struct qwz_softc *sc, struct ath11k_peer *peer,
 	}
 
 	ret = qwz_dp_tx_send_reo_cmd(sc, rx_tid, HAL_REO_CMD_UPDATE_RX_QUEUE,
-	    &cmd, NULL);
+	    &cmd, qwz_dp_rx_tid_reo_update_cb);
 	if (ret) {
 		printf("%s: failed to update rx tid queue, tid %d (%d)\n",
 		    sc->sc_dev.dv_xname, rx_tid->tid, ret);
@@ -26262,7 +26297,7 @@ qwz_peer_rx_frag_setup(struct qwz_softc *sc, struct ieee80211_node *ni,
 		return EINVAL;
 	}
 
-	for (i = 0; i <= nitems(peer->rx_tid); i++) {
+	for (i = 0; i < nitems(peer->rx_tid); i++) {
 		rx_tid = &peer->rx_tid[i];
 #if 0
 		rx_tid->ab = ab;
@@ -26802,6 +26837,23 @@ qwz_mac_mgmt_tx_wmi(struct qwz_softc *sc, struct qwz_vif *arvif,
 
 	wh = mtod(m, struct ieee80211_frame *);
 	subtype = wh->i_fc[0] & IEEE80211_FC0_SUBTYPE_MASK;
+
+	tx_data->flags = 0;
+	if (arvif != &sc->sc_monvif && subtype == IEEE80211_FC0_SUBTYPE_ACTION) {
+		const int hdrlen = ieee80211_get_hdrlen(wh);
+		if (M_PKTLEN(m) >= hdrlen + 7) {
+			uint8_t act[7];
+			m_copydata(m, hdrlen, sizeof(act), act);
+			if (act[0] == IEEE80211_CATEG_BA &&
+			    act[1] == IEEE80211_ACTION_ADDBA_RESP &&
+			    (act[3] | ((uint16_t)act[4] << 8)) == IEEE80211_STATUS_SUCCESS) {
+				const uint16_t params = act[5] | ((uint16_t)act[6] << 8);
+				tx_data->flags = QWZ_TXF_ADDBA_RESP;
+				tx_data->eid = (uint8_t)((params >> 2) & 0xf);
+				tx_data->ba_gen = sc->ba_rx.gen;
+			}
+		}
+	}
 
 	if (ni != NULL && (ni->ni_flags & IEEE80211_NODE_MFP) &&
 	    (wh->i_fc[1] & IEEE80211_FC1_PROTECTED) &&
@@ -28562,7 +28614,7 @@ qwz_rx_agg_stop(struct qwz_softc *sc, struct ieee80211_node *ni, uint8_t tid,
 	    (unsigned int)winsize, timeout_val, start);
 
 	ret = qwz_peer_rx_tid_reo_update(sc, peer,
-	    peer->rx_tid, 1, 0, false);
+	    &peer->rx_tid[tid], 1, 0, false);
 	if (ret) {
 		printf("%s: failed to update reo for rx tid %d: %d\n",
 		    sc->sc_dev.dv_xname, tid, ret);
@@ -28578,25 +28630,115 @@ qwz_rx_agg_stop(struct qwz_softc *sc, struct ieee80211_node *ni, uint8_t tid,
 }
 
 void
+qwz_ba_clear(struct qwz_softc *sc)
+{
+	sc->ba_rx.start_tidmask = 0;
+	sc->ba_rx.stop_tidmask = 0;
+	sc->ba_rx.gen++;
+	sc->ba_mon.prev_msdus = __atomic_load_n(&sc->ba_mon.rx_msdus, __ATOMIC_RELAXED);
+	sc->ba_mon.prev_batches = __atomic_load_n(&sc->ba_mon.rx_batches, __ATOMIC_RELAXED);
+	sc->ba_mon.bad_streak = 0;
+	sc->ba_mon.cooldown_sec = 0;
+	sc->ba_mon.backoff_sec = 0;
+	sc->ba_mon.addba_tx_retries = 0;
+}
+
+void
+qwz_ba_watchdog_tick(struct qwz_softc *sc)
+{
+	struct ieee80211com *ic = &sc->sc_ic;
+	struct ieee80211_node *ni = ic->ic_bss;
+	const uint64_t cur_msdus = __atomic_load_n(&sc->ba_mon.rx_msdus, __ATOMIC_RELAXED);
+	const uint64_t cur_batches = __atomic_load_n(&sc->ba_mon.rx_batches, __ATOMIC_RELAXED);
+	const uint64_t d_msdu = cur_msdus - sc->ba_mon.prev_msdus;
+	const uint64_t d_batch = cur_batches - sc->ba_mon.prev_batches;
+
+	sc->ba_mon.prev_msdus = cur_msdus;
+	sc->ba_mon.prev_batches = cur_batches;
+
+	if (sc->ba_mon.cooldown_sec > 0)
+		sc->ba_mon.cooldown_sec--;
+
+	if (!__atomic_load_n(&qwz_barecover, __ATOMIC_RELAXED)) {
+		sc->ba_mon.bad_streak = 0;
+		return;
+	}
+
+	if (ni == NULL || ic->ic_state != IEEE80211_S_RUN ||
+	    sc->scan.state != ATH11K_SCAN_IDLE ||
+	    sc->ba_rx.start_tidmask != 0 || sc->ba_rx.stop_tidmask != 0)
+		return;
+
+	if (ni->ni_rx_ba[0].ba_state != IEEE80211_BA_AGREED) {
+		sc->ba_mon.bad_streak = 0;
+		return;
+	}
+
+	/* Only judge aggregation under sustained load (>= 300 pkt/s). */
+	if (d_msdu < 300 || d_batch == 0) {
+		sc->ba_mon.bad_streak = 0;
+		return;
+	}
+
+	/* Healthy aggregation (>= 4 MSDUs/batch) resets backoff. */
+	if (d_msdu >= d_batch * 4) {
+		sc->ba_mon.bad_streak = 0;
+		sc->ba_mon.backoff_sec = 0;
+		return;
+	}
+
+	/* Degraded (< 2 MSDUs/batch under load): require 5 consecutive seconds. */
+	if (d_msdu < d_batch * 2) {
+		if (++sc->ba_mon.bad_streak >= 5 && sc->ba_mon.cooldown_sec == 0) {
+			sc->ba_mon.bad_streak = 0;
+			sc->ba_mon.backoff_sec = sc->ba_mon.backoff_sec == 0 ? 30 :
+			    (sc->ba_mon.backoff_sec * 2 > 300 ? 300 : sc->ba_mon.backoff_sec * 2);
+			sc->ba_mon.cooldown_sec = sc->ba_mon.backoff_sec;
+			sc->ba_mon.recoveries++;
+			qwz_log("qwz: ba: zombie RX BA on tid 0 (%llu msdus / %llu batches in 1s, recovery #%u, next cooldown %us) -> sending DELBA\n",
+			    (unsigned long long)d_msdu, (unsigned long long)d_batch,
+			    sc->ba_mon.recoveries, sc->ba_mon.cooldown_sec);
+			ieee80211_delba_request(ic, ni, IEEE80211_REASON_TIMEOUT, 0, 0);
+		}
+		return;
+	}
+
+	sc->ba_mon.bad_streak = 0;
+}
+
+void
 qwz_ba_task(void *arg)
 {
 	struct qwz_softc *sc = (struct qwz_softc *)(arg);
 	struct ieee80211com *ic = &sc->sc_ic;
 	struct ieee80211_node *ni = ic->ic_bss;
 	int s = splnet();
+	const uint32_t gen = sc->ba_rx.gen;
 	int tid;
 
+	if (test_bit(ATH11K_FLAG_CRASH_FLUSH, sc->sc_flags) ||
+	    ic->ic_state != IEEE80211_S_RUN || ni == NULL ||
+	    sc->ba_rx.queued_gen != gen) {
+		sc->ba_rx.start_tidmask = 0;
+		sc->ba_rx.stop_tidmask = 0;
+		refcnt_rele_wake(&sc->task_refs);
+		splx(s);
+		return;
+	}
+
 	for (tid = 0; tid < IEEE80211_NUM_TID; tid++) {
-		if (test_bit(ATH11K_FLAG_CRASH_FLUSH, sc->sc_flags))
+		if (test_bit(ATH11K_FLAG_CRASH_FLUSH, sc->sc_flags) ||
+		    ic->ic_state != IEEE80211_S_RUN ||
+		    ic->ic_bss != ni || sc->ba_rx.gen != gen)
 			break;
-		if (sc->ba_rx.start_tidmask & (1 << tid)) {
+		if (sc->ba_rx.start_tidmask & (1U << tid)) {
 			struct ieee80211_rx_ba *ba = &ni->ni_rx_ba[tid];
+			sc->ba_rx.start_tidmask &= ~(1U << tid);
 			qwz_rx_agg_start(sc, ni, tid, ba->ba_winstart,
 			    ba->ba_winsize);
-			sc->ba_rx.start_tidmask &= ~(1 << tid);
-		} else if (sc->ba_rx.stop_tidmask & (1 << tid)) {
+		} else if (sc->ba_rx.stop_tidmask & (1U << tid)) {
+			sc->ba_rx.stop_tidmask &= ~(1U << tid);
 			qwz_rx_agg_stop(sc, ni, tid, 0, 0, 0, 0);
-			sc->ba_rx.stop_tidmask &= ~(1 << tid);
 		}
 	}
 
@@ -28610,8 +28752,12 @@ qwz_ampdu_rx_start(struct ieee80211com *ic, struct ieee80211_node *ni,
 {
 	struct qwz_softc *sc = (struct qwz_softc *)(ic->ic_softc);
 
-	sc->ba_rx.start_tidmask |= (1 << tid);
-	qwz_add_task(sc, systq, &sc->ba_task);
+	if (tid >= IEEE80211_NUM_TID)
+		return EINVAL;
+	sc->ba_rx.stop_tidmask &= ~(1U << tid);
+	sc->ba_rx.start_tidmask |= (1U << tid);
+	sc->ba_rx.queued_gen = sc->ba_rx.gen;
+	qwz_add_task(sc, qwz_ctrl_tq(sc), &sc->ba_task);
 	return EBUSY;
 }
 
@@ -28621,8 +28767,12 @@ qwz_ampdu_rx_stop(struct ieee80211com *ic, struct ieee80211_node *ni,
 {
 	struct qwz_softc *sc = (struct qwz_softc *)(ic->ic_softc);
 
-	sc->ba_rx.stop_tidmask |= (1 << tid);
-	qwz_add_task(sc, systq, &sc->ba_task);
+	if (tid >= IEEE80211_NUM_TID)
+		return;
+	sc->ba_rx.start_tidmask &= ~(1U << tid);
+	sc->ba_rx.stop_tidmask |= (1U << tid);
+	sc->ba_rx.queued_gen = sc->ba_rx.gen;
+	qwz_add_task(sc, qwz_ctrl_tq(sc), &sc->ba_task);
 }
 
 int
@@ -28799,6 +28949,7 @@ qwz_run(struct qwz_softc *sc)
 		return ret;
 	}
 
+	qwz_ba_clear(sc);
 	qwz_log("qwz: qwz_run ok: vdev %d aid %u\n", arvif->vdev_id, arvif->aid);
 
 	return 0;

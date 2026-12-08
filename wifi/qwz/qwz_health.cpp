@@ -232,12 +232,13 @@ qwz_health_log(struct qwz_softc *sc, unsigned int wdskip)
 			const uint64_t tfw = __atomic_load_n(&sc->dp_stats.tx_fw_rel, __ATOMIC_RELAXED);
 			const uint64_t tor = __atomic_load_n(&sc->dp_stats.tx_orphan, __ATOMIC_RELAXED);
 			const uint64_t tqm = __atomic_load_n(&sc->dp_stats.tx_queued_max, __ATOMIC_RELAXED);
-			const uint64_t bak = __atomic_load_n(&sc->dp_stats.ba_keepalive, __ATOMIC_RELAXED);
+			const uint32_t brec = sc->ba_mon.recoveries;
+			const uint32_t rfails = __atomic_load_n(&sc->ba_mon.reo_cmd_fails, __ATOMIC_RELAXED);
 
 			qwz_log("qwz: health: rxgap: n %llu avg %lluus max %lluus per_call_max %llu | "
 			    "<50us %llu <100 %llu <250 %llu <500 %llu <1ms %llu <2ms %llu <4ms %llu >=4ms %llu | "
 			    "dropped_reason %llu (last 0x%llx) refill_short %llu | "
-			    "tx_fw_rel %llu tx_orphan %llu tx_queued_max %llu ba_keepalive %llu | "
+			    "tx_fw_rel %llu tx_orphan %llu tx_queued_max %llu ba_rec %u reo_fail %u | "
 			    "rate %u kbps mcs %u nss %u\n",
 			    (unsigned long long)gn,
 			    (unsigned long long)(gn ? gs / gn / 1000 : 0),
@@ -250,7 +251,7 @@ qwz_health_log(struct qwz_softc *sc, unsigned int wdskip)
 			    (unsigned long long)dr, (unsigned long long)dl,
 			    (unsigned long long)rs,
 			    (unsigned long long)tfw, (unsigned long long)tor,
-			    (unsigned long long)tqm, (unsigned long long)bak,
+			    (unsigned long long)tqm, brec, rfails,
 			    (unsigned int)sc->sc_rx_rate_kbps,
 			    (unsigned int)sc->sc_rx_rate_mcs,
 			    (unsigned int)sc->sc_rx_rate_nss);
@@ -259,13 +260,8 @@ qwz_health_log(struct qwz_softc *sc, unsigned int wdskip)
 			 * Block Ack bookkeeping.
 			 *
 			 * rx_to / tx_to are net80211's DELBA-by-inactivity-timeout
-			 * counters. net80211 only re-arms those timers on the
-			 * software-reorder path (ieee80211_input_ba) and when
-			 * BlockAck frames reach net80211 (ieee80211_recv_ba); this
-			 * driver offloads both to firmware, so it refreshes them
-			 * itself from the RX path (ieee80211_ba_keepalive()).
-			 * If they still climb, the keepalive is not covering every
-			 * agreement.
+			 * counters; with IEEE80211_C_HW_BA set, net80211 does not
+			 * arm software BA timers, so both should remain 0.
 			 *
 			 * The per-TID dump is what actually identifies a collapsed
 			 * link: an agreement that is AGREED with a sane win but

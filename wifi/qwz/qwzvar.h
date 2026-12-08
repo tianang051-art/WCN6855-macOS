@@ -77,6 +77,7 @@ extern uint32_t	qwz_debug;
 #define QWZ_STAT_PM_FAIL	23
 #define QWZ_TXF_AWDL		0x01
 #define QWZ_TXF_EAPOL		0x02
+#define QWZ_TXF_ADDBA_RESP	0x04
 #define QWZ_AWDL_INFLIGHT_MAX	32
 struct qwz_flight_ent { uint32_t t_ms; uint32_t id; };
 #define QWZ_MON_RS_MAX		64
@@ -942,6 +943,7 @@ struct qwz_tx_data {
 	uint8_t flags;
 	uint32_t cipher;
 	uint32_t t_ms;
+	uint32_t ba_gen;
 };
 
 struct qwz_ce_ring {
@@ -1910,6 +1912,8 @@ TAILQ_HEAD(qwz_peer_list, ath11k_peer);
 struct qwz_ba_task_data {
 	uint32_t		start_tidmask;
 	uint32_t		stop_tidmask;
+	uint32_t		gen;
+	uint32_t		queued_gen;
 };
 
 struct qwz_softc {
@@ -1972,7 +1976,6 @@ struct qwz_softc {
 		uint64_t tx_fw_rel;				/* completions released by the firmware, not by TQM */
 		uint64_t tx_orphan;				/* completions whose slot was already free */
 		uint64_t tx_queued_max;				/* high-water mark of the transmit ring */
-		uint64_t ba_keepalive;				/* BA inactivity timer refreshes */
 	} dp_stats;
 	struct qwz_flight_ent		sc_flight[2][32];
 	uint32_t			sc_flight_n[2];
@@ -2052,6 +2055,7 @@ struct qwz_softc {
 	struct task		init_task; /* NB: not reference-counted */
 	struct refcnt		task_refs;
 	struct taskq		*sc_nswq;
+	struct taskq		*sc_ctrlwq;
 	struct task		newstate_task;
 	enum ieee80211_state	ns_nstate;
 	int			ns_arg;
@@ -2080,13 +2084,22 @@ struct qwz_softc {
 	struct qwz_ba_task_data	ba_rx;
 
 	/*
-	 * Last time we refreshed the net80211 BA inactivity timers. This driver
-	 * reorders in hardware and never calls ieee80211_input_ba(), the only
-	 * place that would otherwise re-arm them, so it has to do it itself --
-	 * see ieee80211_ba_keepalive(). Throttled because the RX path runs
-	 * at hundreds of thousands of frames per second.
+	 * Always-on, clock-free RX aggregation watchdog state. Updated via
+	 * relaxed atomics on non-empty RX reap batches and evaluated once a
+	 * second in qwz_watchdog() to recover zombie RX BA sessions via DELBA.
 	 */
-	uint64_t		ba_keepalive_ns;
+	struct {
+		uint64_t	rx_msdus;
+		uint64_t	rx_batches;
+		uint64_t	prev_msdus;
+		uint64_t	prev_batches;
+		uint32_t	bad_streak;
+		uint32_t	cooldown_sec;
+		uint32_t	backoff_sec;
+		uint32_t	recoveries;
+		uint32_t	addba_tx_retries;
+		uint32_t	reo_cmd_fails;
+	} ba_mon;
 
 	/* Task for firmware country code updates. */
 	uint8_t new_alpha2[3];

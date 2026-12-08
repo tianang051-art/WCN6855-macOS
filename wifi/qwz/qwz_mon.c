@@ -3712,8 +3712,7 @@ qwz_mon_dwell_task_fn(void *arg)
 
 	if (sc == NULL || sc != qwz_mon_sc || !sc->mon_dwell_inflight || sc->mon_dwell_submitting)
 		return;
-	if (!sc->mon_active || !sc->mon_coex || sc->mon_coex_halt || qwz_moncoexdwell <= 0 ||
-	    sc->scan.state != ATH11K_SCAN_IDLE || QWZ_WCL_SCAN_REQ(&sc->sc_ic)) {
+	if (!qwz_radio_may(sc, QWZ_RADIO_OP_AWDL_DWELL) || qwz_moncoexdwell <= 0) {
 		sc->mon_dwell_inflight = 0;
 		sc->mon_dwell_onchannel = 0;
 		return;
@@ -4150,20 +4149,42 @@ qwz_mon_native_set_preferred_channel(int channel)
 	return 0;
 }
 
+int
+qwz_radio_may(struct qwz_softc *sc, enum qwz_radio_op op)
+{
+	if (sc == NULL || !sc->attached || qwz_mon_fw_unavail(sc))
+		return 0;
+
+	/* Time-critical station work (RX ADDBA setup, active scan) always wins the radio. */
+	if (sc->ba_rx.start_tidmask != 0 ||
+	    sc->scan.state != ATH11K_SCAN_IDLE ||
+	    QWZ_WCL_SCAN_REQ(&sc->sc_ic))
+		return 0;
+
+	switch (op) {
+	case QWZ_RADIO_OP_AWDL_START:
+		return getnsecuptime() >= sc->mon_native_pause_until_ns &&
+		    sc->sc_ic.ic_state == IEEE80211_S_RUN &&
+		    sc->sc_vif.is_up && sc->sc_vif.is_started &&
+		    sc->ns_nstate == IEEE80211_S_RUN &&
+		    sc->sc_ic.ic_bss != NULL && sc->sc_ic.ic_bss->ni_chan != NULL &&
+		    (!sc->sc_ic.ic_bss->ni_rsnprotos || sc->sc_ic.ic_bss->ni_port_valid) &&
+		    !(sc->sc_ic.ic_flags & IEEE80211_F_BGSCAN);
+	case QWZ_RADIO_OP_AWDL_DWELL:
+		return sc->mon_active && sc->mon_coex && !sc->mon_coex_halt;
+	default:
+		return 0;
+	}
+}
+
 static int
 qwz_mon_native_auto_allowed(struct qwz_softc *sc)
 {
 	return sc != NULL && sc == qwz_mon_sc && sc->mon_native_auto && !sc->mon_native_manual &&
-	    getnsecuptime() >= sc->mon_native_pause_until_ns &&
 	    __atomic_load_n(&qwz_mon_native_rx, __ATOMIC_ACQUIRE) != NULL &&
 	    __atomic_load_n(&sc->sc_awdl_addr_valid, __ATOMIC_ACQUIRE) &&
-	    sc->attached && !qwz_mon_fw_unavail(sc) && !sc->mon_active && !sc->mon_coex_setup &&
-	    sc->sc_ic.ic_state == IEEE80211_S_RUN && sc->sc_vif.is_up && sc->sc_vif.is_started &&
-	    sc->ns_nstate == IEEE80211_S_RUN &&
-	    sc->sc_ic.ic_bss != NULL && sc->sc_ic.ic_bss->ni_chan != NULL &&
-	    (!sc->sc_ic.ic_bss->ni_rsnprotos || sc->sc_ic.ic_bss->ni_port_valid) &&
-	    !QWZ_WCL_SCAN_REQ(&sc->sc_ic) && !(sc->sc_ic.ic_flags & IEEE80211_F_BGSCAN) &&
-	    sc->scan.state == ATH11K_SCAN_IDLE;
+	    !sc->mon_active && !sc->mon_coex_setup &&
+	    qwz_radio_may(sc, QWZ_RADIO_OP_AWDL_START);
 }
 
 /*

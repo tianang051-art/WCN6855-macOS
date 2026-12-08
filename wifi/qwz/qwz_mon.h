@@ -156,6 +156,12 @@ int	qwz_mon_coex_running_ic(struct ieee80211com *);
 int	qwz_mon_is_station_frame(struct qwz_softc *, const uint8_t *f, size_t len);
 int	qwz_mon_claims_mgmt(struct qwz_softc *, const uint8_t *f, size_t len, uint32_t chan_freq);
 int	qwz_mon_claims_data(struct qwz_softc *, const uint8_t *a1, const uint8_t *a2, const uint8_t *a3);
+enum qwz_radio_op {
+	QWZ_RADIO_OP_AWDL_START = 0,	/* auto-starting the AWDL coex cell */
+	QWZ_RADIO_OP_AWDL_DWELL = 1,	/* off-channel AWDL visit */
+};
+int	qwz_radio_may(struct qwz_softc *, enum qwz_radio_op);
+
 /* K5 (L1-C13): the station is about to leave RUN (newstate task): stop a running coex cell first; bounded (about 2 s), never blocks on the gate; returns 1 when a cell was running */
 int	qwz_mon_coex_halt(struct qwz_softc *);
 /* K5 (L1-C13, C14): called once a second from qwz_watchdog under the gate: stops the cell when the station's channel changed, and runs the deaf-station probe after a coex cell stopped */

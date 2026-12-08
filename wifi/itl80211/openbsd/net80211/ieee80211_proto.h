@@ -200,7 +200,6 @@ extern  void ieee80211_he_negotiate(struct ieee80211com *,
 extern  void ieee80211_sta_set_rx_nss(struct ieee80211com *, struct ieee80211_node *);
 extern	void ieee80211_tx_ba_timeout(void *);
 extern	void ieee80211_rx_ba_timeout(void *);
-extern	void ieee80211_ba_keepalive(struct ieee80211_node *, int);
 extern	int ieee80211_addba_request(struct ieee80211com *,
 	    struct ieee80211_node *,  u_int16_t, u_int8_t);
 extern	void ieee80211_delba_request(struct ieee80211com *,

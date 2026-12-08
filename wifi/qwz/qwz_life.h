@@ -69,6 +69,7 @@ extern int qwz_celldata;
  * debug.qwz.rangedump (evidence for Apple Watch unlock): 1 = the first bytes of a ranging request macOS sends (ENABLE, START, CAPS) are shown in the log ring with the line that says the request is unsupported, so that their layout can be read; never for AUTHENTICATE, which carries a key; 0 (default) = the line only. No ranging request is implemented either way. */
 extern int qwz_nativesamechan, qwz_rangedump;
 extern int qwz_dpstat;	/* DPSTAT: 1 = collect per-IRQ/RX/TX timing and RX inter-arrival histogram; 0 = off (default, zero clock reads on hot path) */
+extern int qwz_barecover;	/* 1 = auto-DELBA TID 0 after sustained high-load unaggregated RX (<2 MSDU/batch for 5s, with backoff); 0 = off */
 /* W7: request promiscuous management reception during real scans when native
  * AWDL shares the associated primary channel. 0 restores w6. Boot argument
  * qwzawdlscanrx=0 disables; debug.qwz.nativescanpromisc changes it live. */

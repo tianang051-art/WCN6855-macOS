@@ -30,10 +30,12 @@ prefix = r'''
 #include <cstring>
 #define nitems(a) (sizeof(a)/sizeof((a)[0]))
 #define isset(a,n) ((a)[(n)/8] & (1U<<((n)%8)))
+#define QWZ_WCL_SCAN_REQ(ic) ((ic)->ic_wcl_scan_requested)
 constexpr unsigned IEEE80211_CHAN_PASSIVE=0x200,IEEE80211_CHAN_DFS=0x80000,IEEE80211_CHAN_NOADHOC=0x200000;
 constexpr int IEEE80211_S_RUN=4,ATH11K_SCAN_IDLE=0,RW_WRITE=1,RW_NOSLEEP=0x40;
 constexpr unsigned IEEE80211_F_BGSCAN=1U<<12;
 constexpr unsigned QWZ_MON_F_KEEP_FILTER=8,QWZ_MON_F_REO=256,QWZ_MON_F_AP=1024;
+enum qwz_radio_op { QWZ_RADIO_OP_AWDL_START = 0, QWZ_RADIO_OP_AWDL_DWELL = 1 };
 struct task {int adds=0;};
 struct rwlock {int held=0;};
 struct ieee80211_channel {uint32_t ic_freq=0,ic_flags=0;};
@@ -49,9 +51,10 @@ struct qwz_softc {
     struct {int is_up=0,is_started=0;} sc_vif;
     int mon_native_auto=0,mon_native_manual=0,mon_native_owned=0;
     int mon_native_preferred_channel=0,mon_native_preferred_user=0;
-    int sc_awdl_addr_valid=0,attached=0,mon_active=0,mon_coex=0,mon_coex_setup=0,mon_coex_task_why=0;
+    int sc_awdl_addr_valid=0,attached=0,mon_active=0,mon_coex=0,mon_coex_setup=0,mon_coex_halt=0,mon_coex_task_why=0;
     uint64_t mon_native_next_ns=0,mon_native_pause_until_ns=0;
     struct {int state=0;} scan;
+    struct {uint16_t start_tidmask=0;} ba_rx;
     task mon_coex_task; rwlock ioctl_rwl;
     int unavailable=0;
     int ns_nstate=IEEE80211_S_RUN;
@@ -97,7 +100,7 @@ static int rw_enter_write(rwlock *l) {if(l->held)return EBUSY;l->held=1;return 0
 
 names = ["qwz_mon_set_native_rx", "qwz_mon_native_auto_enable", "qwz_mon_native_auto_state",
          "qwz_mon_native_set_preferred_channel", "qwz_mon_native_preferred_channel",
-         "qwz_mon_native_auto_allowed", "qwz_mon_native_same_channel", "qwz_mon_native_auto_channel", "qwz_mon_native_auto_tick",
+         "qwz_radio_may", "qwz_mon_native_auto_allowed", "qwz_mon_native_same_channel", "qwz_mon_native_auto_channel", "qwz_mon_native_auto_tick",
          "qwz_mon_native_auto_start", "qwz_mon_gated", "qwz_mon_native_pause"]
 main = r'''
 int main() {
@@ -116,11 +119,18 @@ int main() {
     sc.scan.state=1;
     qwz_mon_native_auto_start(&sc); assert(starts==0); // recheck in worker
     sc.scan.state=0;
+    sc.ba_rx.start_tidmask=1;
+    qwz_mon_native_auto_start(&sc); assert(starts==0); // yield while RX ADDBA is pending
+    sc.ba_rx.start_tidmask=0;
     sc.ioctl_rwl.held=1;
     qwz_mon_native_auto_start(&sc); assert(starts==0); // never wait behind an ioctl
     sc.ioctl_rwl.held=0;
     qwz_mon_native_auto_start(&sc);
     assert(starts==1 && chosen==149 && sc.mon_native_owned && sc.mon_active);
+    assert(qwz_radio_may(&sc, QWZ_RADIO_OP_AWDL_DWELL));
+    sc.ba_rx.start_tidmask=1;
+    assert(!qwz_radio_may(&sc, QWZ_RADIO_OP_AWDL_DWELL)); // off-channel dwell yields during RX ADDBA
+    sc.ba_rx.start_tidmask=0;
     assert(qwz_mon_flags == (QWZ_MON_F_KEEP_FILTER | QWZ_MON_F_REO | QWZ_MON_F_AP) &&
            qwz_moncoex && qwz_moncoexmcc);
     assert(qwz_moncoexquota==0 && qwz_moncoexfilter==0);

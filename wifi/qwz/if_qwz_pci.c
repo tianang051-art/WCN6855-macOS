@@ -1024,6 +1024,10 @@ unsupported_wcn6855_soc:
 	if (sc->sc_nswq == NULL)
 		goto err_ce_free;
 
+	sc->sc_ctrlwq = taskq_create("qwzctrl", 1, IPL_NET, 0);
+	if (sc->sc_ctrlwq == NULL)
+		goto err_ce_free;
+
 	qwz_pci_init_qmi_ce_config(sc);
 
 	error = qwz_pcic_config_irq(sc, pa);
@@ -1061,6 +1065,7 @@ unsupported_wcn6855_soc:
 	ic->ic_caps =
 	    IEEE80211_C_QOS | IEEE80211_C_TX_AMPDU | /* A-MPDU */
 	    IEEE80211_C_TX_AMPDU_SETUP_IN_HW | /* device sends ADDBA/DELBA frames */
+	    IEEE80211_C_HW_BA |		/* hardware REO/FW owns BA reorder & inactivity timeout */
 	    IEEE80211_C_WEP |		/* WEP */
 	    IEEE80211_C_RSN |		/* WPA/RSN */
 	    IEEE80211_C_SCANALL |	/* device scans all channels at once */

@@ -875,7 +875,7 @@ ieee80211_input_ba(struct ieee80211com *ic, mbuf_t m,
     sn = letoh16(*(u_int16_t *)wh->i_seq) >> IEEE80211_SEQ_SEQ_SHIFT;
     
     /* reset Block Ack inactivity timer */
-    if (ba->ba_timeout_val != 0)
+    if (ba->ba_timeout_val != 0 && !(ic->ic_caps & IEEE80211_C_HW_BA))
         timeout_add_usec(&ba->ba_to, ba->ba_timeout_val);
     
     if (SEQ_LT(sn, ba->ba_winstart)) {	/* SN < WinStartB */
@@ -3237,7 +3237,7 @@ ieee80211_recv_addba_req(struct ieee80211com *ic, mbuf_t m,
     if (ba->ba_state == IEEE80211_BA_AGREED) {
         /* XXX should we update the timeout value? */
         /* reset Block Ack inactivity timer */
-        if (ba->ba_timeout_val != 0)
+        if (ba->ba_timeout_val != 0 && !(ic->ic_caps & IEEE80211_C_HW_BA))
             timeout_add_usec(&ba->ba_to, ba->ba_timeout_val);
         
         /* check if it's a Protected Block Ack agreement */
@@ -3326,7 +3326,7 @@ ieee80211_addba_req_accept(struct ieee80211com *ic, struct ieee80211_node *ni,
     ba->ba_state = IEEE80211_BA_AGREED;
     ic->ic_stats.is_ht_rx_ba_agreements++;
     /* start Block Ack inactivity timer */
-    if (ba->ba_timeout_val != 0)
+    if (ba->ba_timeout_val != 0 && !(ic->ic_caps & IEEE80211_C_HW_BA))
         timeout_add_usec(&ba->ba_to, ba->ba_timeout_val);
     
     /* MLME-ADDBA.response */
@@ -3453,7 +3453,7 @@ ieee80211_addba_resp_accept(struct ieee80211com *ic,
     ni->ni_addba_req_intval[tid] = 1;
     
     /* start Block Ack inactivity timeout */
-    if (ba->ba_timeout_val != 0)
+    if (ba->ba_timeout_val != 0 && !(ic->ic_caps & IEEE80211_C_HW_BA))
         timeout_add_usec(&ba->ba_to, ba->ba_timeout_val);
 }
 
@@ -3852,7 +3852,7 @@ ieee80211_bar_tid(struct ieee80211com *ic, struct ieee80211_node *ni,
         return;    /* PBAC, do not move window */
     }
     /* reset Block Ack inactivity timer */
-    if (ba->ba_timeout_val != 0)
+    if (ba->ba_timeout_val != 0 && !(ic->ic_caps & IEEE80211_C_HW_BA))
         timeout_add_usec(&ba->ba_to, ba->ba_timeout_val);
     
     if (SEQ_LT(ba->ba_winstart, ssn)) {

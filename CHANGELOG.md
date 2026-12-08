@@ -4,6 +4,18 @@ Releases are on the [Releases page](https://github.com/tianang051-art/WCN6855-ma
 
 ## Unreleased
 
+### Wi-Fi & AirDrop Control Plane
+
+- **Dedicated high-priority control taskq (`qwzctrl`) for BA and key setup.** Moved `ba_task` and `setkey_task` off the shared `systq` onto `sc_ctrlwq`, eliminating contention with AWDL `mon_*` tasks so initial RX `ADDBA` completes on-channel in tens to hundreds of milliseconds without any fixed delay.
+- **Fix RX BA teardown corrupting TID 0's REO reorder window.** `qwz_rx_agg_stop()` previously passed `peer->rx_tid` (TID 0) instead of `&peer->rx_tid[tid]` to `qwz_peer_rx_tid_reo_update()`, so tearing down any idle TID (e.g. TID 2 or TID 6) silently shrank TID 0's hardware reorder window to 1 while `net80211` still reported `0:AGREED w64`.
+- **Native `net80211` hardware BA offload semantics (`IEEE80211_C_HW_BA`).** When `IEEE80211_C_HW_BA` is set on `ic_caps`, `net80211` no longer arms software Block Ack inactivity timers (`ba->ba_to`), allowing complete removal of `ieee80211_ba_keepalive()` and eliminating the last `getnsecuptime()` clock read from the RX hot path.
+- **Association-generation isolation for BA tasks and `ADDBA Response` TX completion.** Added `qwz_ba_clear()` (called on disconnect, task teardown, and fresh `qwz_run`) to wipe stale `start_tidmask`/`stop_tidmask` bits and bump `ba_rx.gen`, and bound both `qwz_ba_task()` and outgoing `ADDBA Response` descriptors (`tx_data->ba_gen`) to the active generation. If the AP fails to ACK an `ADDBA Response`, `qwz_wmi_process_mgmt_tx_comp()` immediately sends a rate-limited `DELBA` to re-negotiate.
+- **Always-on, clock-free zombie RX BA self-healing watchdog (`debug.qwz.barecover=1`).** Tracks RX MSDUs and non-empty RX reap batches with relaxed atomics. Under sustained high load (>= 300 pkt/s for 5 consecutive seconds) with TID 0 marked `AGREED` but averaging `< 2` MSDUs/batch, `qwz_watchdog()` sends a rate-limited `DELBA` (exponential backoff 30 s → 60 s → 120 s → 300 s, reset on healthy aggregation or reassociation).
+- **REO hardware completion callback & unified radio admission arbiter (`qwz_radio_may`).** `qwz_peer_rx_tid_reo_update()` now logs and counts non-`SUCCESS` REO hardware statuses (`ba_rec` / `reo_fail` reported in `qwz: health: rxgap`), and `qwz_radio_may(sc, op)` centralizes time-critical station guards (active RX `ADDBA`, scans) for both AWDL auto-start and off-channel dwells.
+- **Hardware verification (ASUS TUF A14 FA401UU, macOS Tahoe 26.7.3, AWDL `mon=149` active):** 3 consecutive Wi-Fi off/on cycles negotiated `ADDBA` in 26–365 ms with 0% loss; `networkQuality` measured **689–702 Mbps downlink** (739 Mbps peak) / **212–305 Mbps uplink**, **2.9–3.3 ms** LAN RTT, and zero BA/REO anomalies.
+
+## v0.0.3 (2026-12-06)
+
 ### Wi-Fi
 
 - **BA keepalive moved off the per-MSDU RX hot path and kept active on idle links.** `ieee80211_ba_keepalive()` now runs from `qwz_watchdog()` while associated (`IEEE80211_S_RUN`) instead of on every delivered MSDU in `qwz_dp_rx_deliver_msdu()`, eliminating hot-path clock reads while preventing hardware-offloaded REO/TX Block Ack sessions from expiring into DELBA when no unicast RX frames arrive.
