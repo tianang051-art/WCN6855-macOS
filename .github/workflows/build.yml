@@ -34,6 +34,11 @@ jobs:
     # The Wi-Fi kext targets __MAC_26_0 and is x86_64 only, so build it on an
     # Intel runner with the macOS 26 SDK rather than cross-compiling.
     runs-on: macos-26-intel
+    # A healthy run finishes in ~15 minutes. The default 6-hour job timeout
+    # only ever bought a 45-minute silent hang when a hosted runner lost
+    # communication mid-verification (v0.0.9, 2026-12-17), so fail fast and
+    # let a re-run land on a fresh runner instead.
+    timeout-minutes: 60
     outputs:
       asset: ${{ steps.package.outputs.asset }}
     steps:
@@ -45,14 +50,54 @@ jobs:
       - name: Build Wi-Fi kexts
         run: PRODUCT=all ./wifi/build.sh
 
-      - name: Verify Wi-Fi hardening, ABI, and KPIs
+      - name: Verify Wi-Fi hardening and KPIs
+        timeout-minutes: 5
         run: |
-          python3 wifi/tests/test_qwz_hardening.py
-          python3 wifi/tools/abi/kpi-check.py \
+          python3 -u wifi/tests/test_qwz_hardening.py
+          python3 -u wifi/tools/abi/kpi-check.py \
             --allow-opencore _ifnet_allocate_extended,_ifnet_set_delegate,_thread_call_cancel_wait \
             wifi/build/AirportWCN6855.kext wifi/build/QwzMac.kext
-          python3 wifi/tools/abi/kc-abi.py --check
-          python3 wifi/tools/abi/kc-abi.py --returns
+
+      # kc-abi's verdict depends only on three inputs: this runner's macOS
+      # build, the Airport headers, and the abi tools themselves. When all
+      # three are unchanged the answer cannot change, so cache the passing
+      # result instead of re-parsing the kernel collections on every push --
+      # that parse is the heavy, silent part that starved a runner for
+      # ~45 minutes on the v0.0.9 tag build. A macOS update, a header edit,
+      # or a tool change misses the cache and re-verifies for real.
+      - name: Note macOS build for the kc-abi cache key
+        id: osv
+        # The probe compile also depends on the runner's Xcode/SDK, so the
+        # key carries both versions; either one changing re-verifies.
+        run: |
+          V="$(sysctl -n kern.osversion)-$(xcodebuild -version | head -1 | tr ' ' '-')"
+          echo "v=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Restore kc-abi result
+        id: kcabi-cache
+        uses: actions/cache@v4
+        with:
+          path: .kc-abi-cache
+          key: kc-abi-${{ steps.osv.outputs.v }}-${{ hashFiles('wifi/include/Airport/**', 'wifi/tools/abi/**') }}
+
+      - name: Verify Wi-Fi ABI (kc-abi --check)
+        if: steps.kcabi-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        run: python3 -u wifi/tools/abi/kc-abi.py --check
+
+      - name: Verify Wi-Fi return types (kc-abi --returns)
+        if: steps.kcabi-cache.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        run: python3 -u wifi/tools/abi/kc-abi.py --returns
+
+      # The stamp is the cached payload: it is only written after both
+      # kc-abi passes succeed, so a restored cache always means "these
+      # exact inputs already verified against this macOS build".
+      - name: Record kc-abi pass for the cache
+        if: steps.kcabi-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p .kc-abi-cache
+          echo "kc-abi --check and --returns passed on macOS ${{ steps.osv.outputs.v }}" > .kc-abi-cache/ok
 
       - name: Fetch Bluetooth firmware
         run: ./bluetooth/scripts/fetch-firmware.sh
