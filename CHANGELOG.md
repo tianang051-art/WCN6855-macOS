@@ -4,6 +4,22 @@ Releases are on the [Releases page](https://github.com/tianang051-art/WCN6855-ma
 
 ## Unreleased
 
+### Wi-Fi Hardening & Performance
+
+- **Zero LMAC SRNG shadow pointers on every ring setup (`qwz_hal_srng_setup`).** Clears `rdp`/`wrp` `hp_addr`/`tp_addr` entries for LMAC rings before early return, preventing stale pointer values from starving the RX refill ring across `qwz_stop()`/`qwz_init()` firmware restarts with persisted DMA buffers.
+- **Strict `< 4 GB` / physical contiguity / alignment validation in `qwz_alloc_low()`.** Walks every physical segment via `getPhysicalSegment()` to verify full contiguity (`seg == base + off`), alignment, and `< 4 GB` bounds before exposing DMA memory to the chip.
+- **Enable VHT SU Beamformee (`WMI_VDEV_PARAM_TXBF`) and HE MU/OFDMA (`WMI_VDEV_PARAM_SET_HEMU_MODE`).** Implements `qwz_mac_set_txbf_conf()` and `qwz_mac_set_he_mode()` (DL/UL OFDMA, SU/MU beamformee, and UL MU-MIMO when supported by both peers).
+- **5 GHz VHT80 regulatory & 4-channel block validation (`qwz_vht_check_80mhz`).** Respects `REGULATORY_CHAN_NO_80MHZ` / `rule->max_bw` and clears `IEEE80211_CHAN_VHT80` on standalone channels (such as channel 165) or incomplete 80 MHz blocks while keeping VHT20/40.
+- **Soft-assert routing for `KASSERT`.** Routes `KASSERT()` through `qwz_rassert_hit()` so `debug.qwz.softassert=1` logs rate-limited diagnostics instead of triggering a hard kernel panic on non-fatal assertions.
+
+### Build & Verification Tooling
+
+- **Assembler `.incbin` firmware embedding.** `wifi/scripts/fw_gen.py` and `wifi/build.sh` now link unmodified firmware blobs directly via `firmware/FwBinary.S` (`.incbin`) instead of generating multi-megabyte C byte arrays.
+- **Live KernelCollection ABI, return-type, and KPI checks.** Added `wifi/tools/abi/kc-abi.py` (`--check` and `--returns`), `kpi-check.py`, `kclib.py`, and `wifi/tests/test_qwz_hardening.py`, wired into `.github/workflows/build.yml`.
+- **Hardware verification (ASUS TUF A14 FA401UU, macOS Tahoe 26.7.3 / `25G342`):** `802.11ax` HE80 MCS 11 (**1201 Mbps**), WPA2/WPA3, `awdl0` active, `3.1 ms` gateway RTT, 0 errors.
+
+## v0.0.8 (2026-12-16)
+
 ### Wi-Fi & AirDrop Control Plane
 
 - **Dedicated high-priority control taskq (`qwzctrl`) for BA and key setup.** Moved `ba_task` and `setkey_task` off the shared `systq` onto `sc_ctrlwq`, eliminating contention with AWDL `mon_*` tasks so initial RX `ADDBA` completes on-channel in tens to hundreds of milliseconds without any fixed delay.
