@@ -4,6 +4,13 @@ Releases are on the [Releases page](https://github.com/tianang051-art/WCN6855-ma
 
 ## Unreleased
 
+### macOS Tahoe 26.7.4 (`25G429`) Support
+
+- **Wi-Fi native AWDL (`awdl0`) verified on macOS 26.7.4 (`25G429`).** Audited all 9 `IO80211`/`IOSkywalk`/`AWDL` base classes against the live `25G429` KernelCollection (`kc-abi.py --check` & `--returns`, 100% match) and added `{"25G429", "xnu-12377.161.15.702.20~3/RELEASE_X86_64"}` to `kVerifiedBuilds` in `wifi/include/AWDLBuildGuard.hpp` (plus `Expected` maintenance-train fallback for future `26.7.x` updates with runtime vtable anchor verification).
+- **Bluetooth & Continuity (`bluetoothd`) adapted for macOS 26.7.4 (`25G429`).** Added `25G429` and `xnu-12377.161.15.702.20~3/RELEASE_X86_64` to `QcaBluetoothHci.hpp`, and added the exact live-verified `26.7.4` `bluetoothd` Continuity patch patterns (`randomAddress2674`, `extendedConnection2674`, `extendedConnection2674b`) alongside the unchanged `advertising2673` and `scanning2673` sites (`check-continuity.py --build 25G429` 5/5 unique single-page match).
+
+## v0.0.9 (2026-12-17)
+
 ### Wi-Fi Hardening & Performance
 
 - **Zero LMAC SRNG shadow pointers on every ring setup (`qwz_hal_srng_setup`).** Clears `rdp`/`wrp` `hp_addr`/`tp_addr` entries for LMAC rings before early return, preventing stale pointer values from starving the RX refill ring across `qwz_stop()`/`qwz_init()` firmware restarts with persisted DMA buffers.
