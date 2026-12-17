@@ -45,6 +45,15 @@ jobs:
       - name: Build Wi-Fi kexts
         run: PRODUCT=all ./wifi/build.sh
 
+      - name: Verify Wi-Fi hardening, ABI, and KPIs
+        run: |
+          python3 wifi/tests/test_qwz_hardening.py
+          python3 wifi/tools/abi/kpi-check.py \
+            --allow-opencore _ifnet_allocate_extended,_ifnet_set_delegate,_thread_call_cancel_wait \
+            wifi/build/AirportWCN6855.kext wifi/build/QwzMac.kext
+          python3 wifi/tools/abi/kc-abi.py --check
+          python3 wifi/tools/abi/kc-abi.py --returns
+
       - name: Fetch Bluetooth firmware
         run: ./bluetooth/scripts/fetch-firmware.sh
 

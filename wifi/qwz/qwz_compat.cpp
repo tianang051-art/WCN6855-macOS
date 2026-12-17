@@ -680,10 +680,21 @@ qwz_alloc_low(size_t size, bus_size_t align, bus_addr_t high, bus_addr_t *pa)
 {
 	IOBufferMemoryDescriptor *md;
 	mach_vm_address_t mask;
+	bus_addr_t limit;
+	IOByteCount seglen = 0, off;
+	addr64_t base, seg;
+	void *va;
 
+	if (size == 0)
+		return NULL;
 	if (align < PAGE_SIZE)
 		align = PAGE_SIZE;
-	mask = (high & 0xffffffffULL) & ~((mach_vm_address_t)align - 1);
+	if ((align & (align - 1)) != 0)
+		return NULL;
+	limit = high & 0xffffffffULL;
+	if (limit < size - 1)
+		return NULL;
+	mask = (mach_vm_address_t)limit & ~((mach_vm_address_t)align - 1);
 	md = IOBufferMemoryDescriptor::inTaskWithPhysicalMask(kernel_task,
 	    kIODirectionInOut | kIOMemoryPhysicallyContiguous, size, mask);
 	if (md == NULL)
@@ -692,8 +703,37 @@ qwz_alloc_low(size_t size, bus_size_t align, bus_addr_t high, bus_addr_t *pa)
 		md->release();
 		return NULL;
 	}
-	*pa = md->getPhysicalSegment(0, NULL, kIOMemoryMapperNone);
-	bzero(md->getBytesNoCopy(), size);
+	base = md->getPhysicalSegment(0, &seglen, kIOMemoryMapperNone);
+	if (base == 0 || seglen == 0) {
+		QWZLOG("DMA alloc returned zero physical segment (size 0x%zx)", size);
+		md->complete();
+		md->release();
+		return NULL;
+	}
+	/* Trust nothing: walk the entire buffer to verify true contiguity. */
+	for (off = 0; off < size; off += seglen) {
+		seg = md->getPhysicalSegment(off, &seglen, kIOMemoryMapperNone);
+		if (seg == 0 || seglen == 0 || seg != base + off) {
+			QWZLOG("DMA buffer not contiguous at +0x%llx (0x%llx != 0x%llx)",
+			    (unsigned long long)off, (unsigned long long)seg,
+			    (unsigned long long)(base + off));
+			md->complete();
+			md->release();
+			return NULL;
+		}
+	}
+	va = md->getBytesNoCopy();
+	if (va == NULL || base + size - 1 < base || base + size - 1 > limit ||
+	    (base & (align - 1)) != 0) {
+		QWZLOG("DMA buffer 0x%llx+0x%zx outside limit 0x%llx align 0x%llx",
+		    (unsigned long long)base, size, (unsigned long long)limit,
+		    (unsigned long long)align);
+		md->complete();
+		md->release();
+		return NULL;
+	}
+	*pa = (bus_addr_t)base;
+	bzero(va, size);
 	return md;
 }
 

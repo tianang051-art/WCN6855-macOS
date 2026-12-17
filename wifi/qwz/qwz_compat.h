@@ -73,7 +73,7 @@ typedef CTimeout *qwz_timeout_t;
 
 #define DELAY(us)	IODelay(us)
 #define delay(us)	IODelay(us)
-#define KASSERT(e)	do { if (!(e)) panic("qwz: KASSERT %s at %s:%d", #e, __FILE__, __LINE__); } while (0)
+#define KASSERT(e)	do { if (__builtin_expect(!(e), 0)) qwz_rassert_hit("!(" #e ")", __FILE__, __LINE__); } while (0)
 /* M0: the life word lives in struct qwz_softc (sc_life); qwz_compat.cpp reaches it through a pointer set at attach and cleared before the softc is freed */
 #include "qwz_life.h"
 void	qwz_compat_set_life(volatile uint32_t *life);

@@ -40,7 +40,11 @@ build_kext() {
   for s in $SRCS; do
     o=$OBJ/${s//\//_}.o
     if [ ! -f "$o" ] || [ "$s" -nt "$o" ] || [ VERSION -nt "$o" ] || [ -n "$(find qwz include controller airport itl80211 firmware sae -name '*.h*' -newer "$o" 2>/dev/null | head -1)" ]; then
-      ( xcrun clang++ "${FLAGS[@]}" -c "$s" -o "$o" 2> "$o.log" || { echo "FAIL $s"; exit 1; } ) &
+      if [[ "$s" == *.S ]]; then
+        ( xcrun clang -arch x86_64 -mmacosx-version-min=13.0 -c "$s" -o "$o" 2> "$o.log" || { echo "FAIL $s"; exit 1; } ) &
+      else
+        ( xcrun clang++ "${FLAGS[@]}" -c "$s" -o "$o" 2> "$o.log" || { echo "FAIL $s"; exit 1; } ) &
+      fi
       pids+=($!)
       if [ ${#pids[@]} -ge 10 ]; then wait "${pids[0]}" || fail=1; pids=("${pids[@]:1}"); fi
     fi
@@ -88,7 +92,7 @@ build_kext() {
 }
 
 # sae/: the SAE password element by hunting-and-pecking (WPA3 toward an AP without hash-to-element)
-CORE=$(find itl80211 include/HAL qwz firmware sae \( -name '*.c' -o -name '*.cpp' \) | sort)
+CORE=$(find itl80211 include/HAL qwz firmware sae \( -name '*.c' -o -name '*.cpp' -o -name '*.S' \) | sort)
 
 if [ "$PRODUCT" = all ] || [ "$PRODUCT" = QwzMac ]; then
   build_kext QwzMac Info.plist qwzmac "$CORE $(find controller -name '*.cpp' | sort)"

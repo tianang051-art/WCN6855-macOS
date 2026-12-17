@@ -1,5 +1,6 @@
 firmware/dl/
 firmware/FwBinary.cpp
+firmware/FwBinary.S
 build/
 build-debug/
 build-f2h/
@@ -17,6 +18,7 @@ build-fixes/
 deps/
 firmware/dl/
 firmware/FwBinary.cpp
+firmware/FwBinary.S
 *.pcap
 __pycache__/
 

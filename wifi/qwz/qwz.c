@@ -13214,6 +13214,8 @@ qwz_pull_reg_chan_list_ext_update_ev(struct qwz_softc *sc, struct mbuf *m,
 	return 0;
 }
 
+static void qwz_vht_check_80mhz(struct qwz_softc *);
+
 void
 qwz_init_channels(struct qwz_softc *sc, struct cur_regulatory_info *reg_info)
 {
@@ -13290,10 +13292,14 @@ qwz_init_channels(struct qwz_softc *sc, struct cur_regulatory_info *reg_info)
 				chan->ic_freq = freq;
 				chan->ic_flags = IEEE80211_CHAN_A |
 				    IEEE80211_CHAN_HT |
-				    IEEE80211_CHAN_VHT |
-				    IEEE80211_CHAN_VHT80;
+				    IEEE80211_CHAN_VHT;
 				if (!(rule->flags & REGULATORY_CHAN_NO_HT40))
 					chan->ic_flags |= IEEE80211_CHAN_40MHZ;
+				if ((rule->flags & (REGULATORY_CHAN_NO_HT40 |
+				    REGULATORY_CHAN_NO_80MHZ)) == 0 &&
+				    (rule->max_bw == 0 || rule->max_bw >= 80)) {
+					chan->ic_flags |= IEEE80211_CHAN_VHT80;
+				}
 				if (rule->flags & (REGULATORY_CHAN_RADAR |
 				    REGULATORY_CHAN_NO_IR |
 				    REGULATORY_CHAN_INDOOR_ONLY)) {
@@ -13304,6 +13310,42 @@ qwz_init_channels(struct qwz_softc *sc, struct cur_regulatory_info *reg_info)
 			chnum += 4;
 			freq = ieee80211_ieee2mhz(chnum, IEEE80211_CHAN_5GHZ);
 		}
+	}
+	qwz_vht_check_80mhz(sc);
+}
+
+/*
+ * An 80 MHz channel consists of four adjacent 20 MHz channels. Keep
+ * IEEE80211_CHAN_VHT80 on a channel only if every channel of its 80 MHz
+ * block (36-48, 52-64, 100-112, 116-128, 132-144, 149-161, 165-177) exists
+ * and allows 80 MHz (e.g. standalone channel 165 stays VHT20/40, not VHT80).
+ */
+static void
+qwz_vht_check_80mhz(struct qwz_softc *sc)
+{
+	struct ieee80211com *ic = &sc->sc_ic;
+	struct ieee80211_channel *chan, *blk;
+	int c, base, i, ok;
+
+	for (c = 36; c <= IEEE80211_CHAN_MAX; c++) {
+		chan = &ic->ic_channels[c];
+		if ((chan->ic_flags & IEEE80211_CHAN_VHT80) == 0)
+			continue;
+		if (c >= 149)
+			base = 149 + ((c - 149) / 16) * 16;
+		else if (c >= 100)
+			base = 100 + ((c - 100) / 16) * 16;
+		else
+			base = 36 + ((c - 36) / 16) * 16;
+		ok = (base + 12 <= IEEE80211_CHAN_MAX);
+		for (i = 0; ok && i < 4; i++) {
+			blk = &ic->ic_channels[base + 4 * i];
+			if (blk->ic_flags == 0 ||
+			    (blk->ic_flags & IEEE80211_CHAN_VHT80) == 0)
+				ok = 0;
+		}
+		if (!ok)
+			chan->ic_flags &= ~IEEE80211_CHAN_VHT80;
 	}
 }
 
@@ -13365,6 +13407,7 @@ qwz_init_channels_world(struct qwz_softc *sc)
 			    IEEE80211_CHAN_PASSIVE;
 		}
 	}
+	qwz_vht_check_80mhz(sc);
 }
 
 int
@@ -22789,8 +22832,23 @@ qwz_hal_srng_setup(struct qwz_softc *sc, enum hal_ring_type type,
 		}
 	}
 
-	if (srng_config->lmac_ring)
+	if (srng_config->lmac_ring) {
+		/*
+		 * Zero LMAC shadow pointers in rdp/wrp on every ring setup.
+		 * qwz_hal_srng_init() clears rdpmem/wrpmem only at attach and
+		 * DVACT_RESUME; across qwz_stop()/qwz_init() firmware restarts
+		 * with persisted DMA rings, stale pointers make the RX refill
+		 * ring look nearly full and starve RX under load.
+		 */
+		if (srng->ring_dir == HAL_SRNG_DIR_SRC) {
+			*srng->u.src_ring.tp_addr = 0;
+			*srng->u.src_ring.hp_addr = 0;
+		} else {
+			*srng->u.dst_ring.hp_addr = 0;
+			*srng->u.dst_ring.tp_addr = 0;
+		}
 		return ring_id;
+	}
 
 	qwz_hal_srng_hw_init(sc, srng);
 
@@ -24773,10 +24831,70 @@ qwz_mac_vdev_setup_sync(struct qwz_softc *sc)
 }
 
 int
-qwz_mac_set_txbf_conf(struct qwz_vif *arvif)
+qwz_mac_set_txbf_conf(struct qwz_softc *sc, struct qwz_vif *arvif, int pdev_id)
 {
-	/* TX beamforming is not yet supported. */
-	return 0;
+	/*
+	 * Mirror ath11k_mac_set_txbf_conf() for a station vdev (SU beamformee
+	 * only, matching our advertised VHT capabilities).
+	 */
+	uint32_t vht_cap = sc->sc_ic.ic_vhtcaps;
+	uint32_t value = 0;
+	int nsts;
+
+	if ((sc->sc_ic.ic_flags & IEEE80211_F_VHTON) == 0 ||
+	    (vht_cap & IEEE80211_VHTCAP_SU_BEAMFORMEE_CAPABLE) == 0)
+		return 0;
+
+	nsts = (vht_cap & IEEE80211_VHTCAP_BEAMFORMEE_STS_MASK) >>
+	    IEEE80211_VHTCAP_BEAMFORMEE_STS_SHIFT;
+	value = FIELD_PREP(WMI_TXBF_STS_CAP_OFFSET_MASK, nsts) |
+	    WMI_VDEV_PARAM_TXBF_SU_TX_BFEE;
+
+	DNPRINTF(QWZ_D_MAC, "%s: vdev %d txbf 0x%x\n", __func__,
+	    arvif->vdev_id, value);
+
+	return qwz_wmi_vdev_set_param_cmd(sc, arvif->vdev_id, pdev_id,
+	    WMI_VDEV_PARAM_TXBF, value);
+}
+
+static int
+qwz_mac_set_he_mode(struct qwz_softc *sc, struct qwz_vif *arvif,
+    struct ieee80211_node *ni, int pdev_id)
+{
+	/*
+	 * Mirror ath11k_mac_vif_recalc_sta_he_txbf() for a station vdev:
+	 * SU/MU beamformee where both sides support it, DL/UL OFDMA, and
+	 * UL MU-MIMO when both sides advertise full UL MU-MIMO.
+	 */
+	struct ieee80211com *ic = &sc->sc_ic;
+	uint32_t mode = 0;
+
+	if ((ni->ni_flags & IEEE80211_NODE_HE) == 0)
+		return 0;
+
+	if (ic->ic_he_cap_elem.phy_cap_info[4] &
+	    IEEE80211_HE_PHY_CAP4_SU_BEAMFORMEE) {
+		if (ni->ni_he_cap_elem.phy_cap_info[3] &
+		    IEEE80211_HE_PHY_CAP3_SU_BEAMFORMER)
+			mode |= HE_MODE_SU_TX_BFEE;
+		if (ni->ni_he_cap_elem.phy_cap_info[4] &
+		    IEEE80211_HE_PHY_CAP4_MU_BEAMFORMER)
+			mode |= HE_MODE_MU_TX_BFEE;
+	}
+	mode |= HE_MODE_DL_OFDMA | HE_MODE_UL_OFDMA;
+	if ((ic->ic_he_cap_elem.phy_cap_info[2] &
+	    IEEE80211_HE_PHY_CAP2_UL_MU_FULL_MU_MIMO) &&
+	    (ni->ni_he_cap_elem.phy_cap_info[2] &
+	    IEEE80211_HE_PHY_CAP2_UL_MU_FULL_MU_MIMO))
+		mode |= HE_MODE_UL_MUMIMO;
+	if (mode & HE_MODE_MU_TX_BFEE)
+		mode |= HE_MODE_SU_TX_BFEE;
+
+	DNPRINTF(QWZ_D_MAC, "%s: vdev %d he mode 0x%x\n", __func__,
+	    arvif->vdev_id, mode);
+
+	return qwz_wmi_vdev_set_param_cmd(sc, arvif->vdev_id, pdev_id,
+	    WMI_VDEV_PARAM_SET_HEMU_MODE, mode);
 }
 
 int
@@ -25031,7 +25149,7 @@ qwz_mac_vdev_start_restart(struct qwz_softc *sc, struct qwz_vif *arvif,
 			   arg.channel.freq, arg.vdev_id);
 	}
 #endif
-	ret = qwz_mac_set_txbf_conf(arvif);
+	ret = qwz_mac_set_txbf_conf(sc, arvif, pdev_id);
 	if (ret)
 		printf("%s: failed to set txbf conf for vdev %d: %d\n",
 		    sc->sc_dev.dv_xname, arvif->vdev_id, ret);
@@ -28881,6 +28999,14 @@ qwz_run(struct qwz_softc *sc)
 
 	/* Update peer again to apply HT and VHT settings. */
 	qwz_peer_assoc_prepare(sc, arvif, ni, &peer_arg, 1);
+
+	/* ath11k sends the HE MU/OFDMA mode before the peer association. */
+	ret = qwz_mac_set_he_mode(sc, arvif, ni, pdev_id);
+	if (ret) {
+		printf("%s: failed to set HE mode for vdev %d: %d\n",
+		    sc->sc_dev.dv_xname, arvif->vdev_id, ret);
+		return ret;
+	}
 
 	peer_arg.is_assoc = 1;
 
