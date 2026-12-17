@@ -38,11 +38,17 @@ constexpr VerifiedBuild kVerifiedBuilds[] = {
 constexpr const char *kExpectedKernelPrefix = "xnu-11417.140.69.71";
 constexpr const char *kExpectedKernelSuffix = "/RELEASE_X86_64";
 #else
+#define ITL_AWDL_GUARD_TAHOE 1
 constexpr VerifiedBuild kVerifiedBuilds[] = {
     {"25G241", "xnu-12377.161.15.700.19~2/RELEASE_X86_64"},   // macOS 26.7.1
     {"25G332", "xnu-12377.161.15.701.48~2/RELEASE_X86_64"},   // macOS 26.7.2
     {"25G342", "xnu-12377.161.15.701.48~2/RELEASE_X86_64"},   // macOS 26.7.3
+    {"25G429", "xnu-12377.161.15.702.20~3/RELEASE_X86_64"},   // macOS 26.7.4 (live kc-abi verified)
 };
+// 26.7.4 (25G429) and later 26.7.x security updates on the same Tahoe kernel train:
+// allowed as "expected" only when the runtime IO80211AWDLProtocol vtable anchor check passes.
+constexpr const char *kExpectedKernelPrefix = "xnu-12377.161.15.7";
+constexpr const char *kExpectedKernelSuffix = "/RELEASE_X86_64";
 #endif
 
 enum class BuildCheck { Verified, UnknownBuild, UnknownKernel, Expected };
@@ -61,7 +67,7 @@ inline BuildCheck checkBuild(const char *kernelVersion, const char *osBuild) {
     bool kernelKnown = false;
     for (const auto &b : kVerifiedBuilds)
         if (containsText(kernelVersion, b.kernel)) kernelKnown = true;
-#ifdef ITL_AWDL_GUARD_SEQUOIA
+#if defined(ITL_AWDL_GUARD_SEQUOIA) || defined(ITL_AWDL_GUARD_TAHOE)
     if (!kernelKnown && containsText(kernelVersion, kExpectedKernelPrefix) && containsText(kernelVersion, kExpectedKernelSuffix))
         return BuildCheck::Expected;
 #endif

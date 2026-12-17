@@ -5,11 +5,14 @@
 using namespace QcaBluetooth;
 
 int main() {
-    assert(supportedBuild("25G332") && !supportedBuild("25G241") && supportedBuild("25G342"));
+    assert(supportedBuild("25G332") && !supportedBuild("25G241") && supportedBuild("25G342") && supportedBuild("25G429"));
     assert(!supportedBuild(nullptr) && !supportedBuild("25G332x") && !supportedBuild("26B118"));
     const char *kernel = "Darwin Kernel Version 25.6.0: date; root:xnu-12377.161.15.701.48~2/RELEASE_X86_64";
+    const char *kernel2674 = "Darwin Kernel Version 25.6.0: date; root:xnu-12377.161.15.702.20~3/RELEASE_X86_64";
     assert(buildGate(kernel, "25G342") == BuildGate::OsBuild);
     assert(buildGate(kernel, "25G332") == BuildGate::OsBuild);
+    assert(buildGate(kernel2674, "25G429") == BuildGate::OsBuild);
+    assert(buildGate(kernel2674, "") == BuildGate::KernelTag);
     assert(buildGate(kernel, "") == BuildGate::KernelTag);
     assert(buildGate(kernel, nullptr) == BuildGate::KernelTag);
     assert(buildGate(kernel, "25G999") == BuildGate::UnsupportedBuild);

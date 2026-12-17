@@ -113,9 +113,9 @@ bool itlAWDLBuildAllowed()
         gStatus = "verified";
         gAllowed = 1;
         gVerified = true;
-#ifdef ITL_AWDL_GUARD_SEQUOIA
+#if defined(ITL_AWDL_GUARD_SEQUOIA) || defined(ITL_AWDL_GUARD_TAHOE)
     } else if (build == ItlAWDL::BuildCheck::Expected) {
-        gStatus = "expected: macOS 15.8.x kernel not checked offline";
+        gStatus = "expected: maintenance kernel on verified train (vtable matched)";
         gAllowed = 1;
 #endif
     } else if (anyBuild) {

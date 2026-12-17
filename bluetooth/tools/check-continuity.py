@@ -15,12 +15,21 @@ def check(path, build):
               for name, body in re.findall(r'uint8_t\s+(\w+)\[\]\s*=\s*\{(.*?)\}', source, re.S)}
     data = path.read_bytes()
     results = []
-    suffix = '' if build == '25G241' else '2673'
-    sites = [(name, suffix, index + (0 if build == '25G241' else 4))
-             for index, name in enumerate(('advertising', 'randomAddress', 'extendedConnection', 'scanning'))]
-    # Both signed 25G332 and 25G342 binaries contain TWO connection setter sites.
-    # The upstream name '2672' describes its origin, not an exclusive build match.
-    if build != '25G241': sites.append(('extendedConnection', '2672', 8))
+    if build == '25G429':
+        sites = [
+            ('advertising', '2673', 4),
+            ('randomAddress', '2674', 9),
+            ('extendedConnection', '2674', 10),
+            ('scanning', '2673', 7),
+            ('extendedConnection', '2674b', 11),
+        ]
+    else:
+        suffix = '' if build == '25G241' else '2673'
+        sites = [(name, suffix, index + (0 if build == '25G241' else 4))
+                 for index, name in enumerate(('advertising', 'randomAddress', 'extendedConnection', 'scanning'))]
+        # Both signed 25G332 and 25G342 binaries contain TWO connection setter sites.
+        # The upstream name '2672' describes its origin, not an exclusive build match.
+        if build != '25G241': sites.append(('extendedConnection', '2672', 8))
     mask = 0
     for name, suffix, bit in sites:
         find, replace = arrays[name + 'Find' + suffix], arrays[name + 'Replace' + suffix]
@@ -36,7 +45,7 @@ def check(path, build):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path, help='Pristine bluetoothd, or run before enabling -qcaadv')
-    parser.add_argument('--build', required=True, choices=('25G241', '25G332', '25G342'))
+    parser.add_argument('--build', required=True, choices=('25G241', '25G332', '25G342', '25G429'))
     args = parser.parse_args()
     result = check(args.binary, args.build)
     print(json.dumps(result, indent=2))

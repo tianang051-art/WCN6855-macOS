@@ -7,7 +7,7 @@
 namespace QcaBluetooth {
 static constexpr size_t MaxCommandBytes = 258;
 inline bool supportedBuild(const char *build) {
-    const char *known[] = {"25G332", "25G342"};
+    const char *known[] = {"25G332", "25G342", "25G429"};
     if (!build) return false;
     for (const char *candidate : known) {
         size_t i = 0;
@@ -18,14 +18,18 @@ inline bool supportedBuild(const char *build) {
 }
 enum class BuildGate { KernelTag, OsBuild, UnsupportedKernel, UnsupportedBuild };
 inline bool verifiedKernel(const char *kernel) {
-    // Both signed 25G332/25G342 kernel collections use this exact XNU tag.
-    // Unlike osversion, the exported version string exists from kernel startup.
-    const char *tag = "xnu-12377.161.15.701.48~2/RELEASE_X86_64";
+    // Signed Tahoe kernel collections: 25G332/25G342 and 25G429 (macOS 26.7.4).
+    const char *tags[] = {
+        "xnu-12377.161.15.701.48~2/RELEASE_X86_64",
+        "xnu-12377.161.15.702.20~3/RELEASE_X86_64",
+    };
     if (!kernel) return false;
     for (const char *p = kernel; *p; ++p) {
-        size_t i = 0;
-        while (tag[i] && p[i] == tag[i]) ++i;
-        if (!tag[i] && (!p[i] || p[i] == '\n')) return true;
+        for (const char *tag : tags) {
+            size_t i = 0;
+            while (tag[i] && p[i] == tag[i]) ++i;
+            if (!tag[i] && (!p[i] || p[i] == '\n')) return true;
+        }
     }
     return false;
 }
