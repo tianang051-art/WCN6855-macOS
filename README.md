@@ -27,7 +27,7 @@ and mismatched copies are the usual cause of "AirDrop works one way".
 
 ## Feature Status
 
-Tested on real hardware (**ASUS TUF A14 `FA401UU`**, AMD Ryzen 7 8845H, macOS Tahoe **26.7.3 / Build `25G342`**):
+Tested on real hardware (**ASUS TUF A14 `FA401UU`**, AMD Ryzen 7 8845H, macOS Tahoe **26.7.4 / Build `25G429`**; the measurements below were taken on 26.7.3 / `25G342`, and v0.0.10 was re-verified on 25G429):
 
 | Feature | Status | Notes |
 |---|---|---|
@@ -39,7 +39,7 @@ Tested on real hardware (**ASUS TUF A14 `FA401UU`**, AMD Ryzen 7 8845H, macOS Ta
 | WPA2-Personal & WPA3-Personal (SAE + MFP) | Works | Enable WPA3 with `-itlwmwpa3` |
 | Long Uptime & Wi-Fi Off/On Stability | Works | All DP SRNG rings, `link_desc_banks`, scatter lists, and `rx_tid_mem` `<4 GB` DMA buffers persisted across `qwz_stop`/`qwz_init` |
 | Bluetooth 5.3 (Audio / AirPods / LE) | Works | Pair LE devices with `-btlfxlemask` |
-| AirDrop (`awdl0`, bidirectional iPhone ↔ Mac) | Works | Verified multi-MB transfers with 0 errors; requires macOS `25G332`/`25G342` |
+| AirDrop (`awdl0`, bidirectional iPhone ↔ Mac) | Works | Verified multi-MB transfers with 0 errors on `25G342`; `awdl0` verified active on `25G429` (v0.0.10) |
 | Handoff (Continuity) | Works | Verified working with `-btlfxboardid -btlfxlemask -qcaadv` |
 | 6 GHz (Wi-Fi 6E) / 160 MHz | Untested | Not yet verified on WCN6855 |
 | Apple Watch Unlock / iPhone Mirroring | Not supported | Requires Apple ranging / security hardware |
@@ -49,7 +49,7 @@ Tested on real hardware (**ASUS TUF A14 `FA401UU`**, AMD Ryzen 7 8845H, macOS Ta
 - **Machine**: ASUS TUF A14 (`FA401UU`, AMD Ryzen 7 8845H)
 - **Wi-Fi (PCIe)**: `17CB:1103`, subsystem `11AD:A84D` (Lite-On OEM, WCN6855 hw2.1 / FastConnect 6900)
 - **Bluetooth (USB)**: `04CA:3A26` (WCN6855 2.1, `rom 0x00130201`)
-- **OS**: macOS Tahoe 26.7.3 (`25G342`), OpenCore, `Lilu.kext`
+- **OS**: macOS Tahoe 26.7.4 (`25G429`); earlier measurements on 26.7.3 (`25G342`), OpenCore, `Lilu.kext`
 
 Other WCN6855 (`17CB:1103`) cards using the same `hw2.1` firmware should work, though only the board above has been verified so far.
 
@@ -87,7 +87,7 @@ Replace `US` with your two-letter country code (e.g. `CN`, `DE`, `JP`). Note tha
 | `-itlwmwpa3` | Enable WPA3-Personal (SAE) + Management Frame Protection |
 | `-btlfxboardid` | Allow `bluetoothd` to initialize third-party Bluetooth controllers |
 | `-btlfxlemask` | Widen LE event mask so Bluetooth LE peripherals pair properly |
-| `-qcaadv` | Enable Continuity / AirDrop / Handoff BLE advertising (`25G332` / `25G342`) |
+| `-qcaadv` | Enable Continuity / AirDrop / Handoff BLE advertising (`25G332` / `25G342` / `25G429`) |
 | `-qwzawdlnative` | Create the native `awdl0` interface inside `AirportWCN6855.kext` |
 | `-itlawdlnativeup` | Allow `awdl0` to service macOS AWDL requests |
 | `-itlawdlcoexdata` | Enable AirDrop data transfer while staying connected to Wi-Fi |
@@ -161,7 +161,7 @@ bash bluetooth/scripts/test-continuity.sh
 
 ## Known Limits
 
-- **Build-pinned AirDrop & Continuity**: `awdl0` and `-qcaadv` verify the macOS build (`25G332` / `25G342`) before activating. On other builds they stay off while plain Wi-Fi and Bluetooth continue to work.
+- **Build-pinned AirDrop & Continuity**: `awdl0` and `-qcaadv` verify the macOS build before activating. Verified builds: `25G332`, `25G342`, `25G429`. Later 26.7.x security updates on the same Tahoe kernel train are allowed for `awdl0` only when the runtime `IO80211AWDLProtocol` vtable anchor check passes; on unsupported builds they stay off while plain Wi-Fi and Bluetooth continue to work.
 - **Tested on one machine**: Only verified on an ASUS TUF A14 (`FA401UU`, `17CB:1103` / `11AD:A84D` + `04CA:3A26`) with AMFI relaxed.
 - **Single Bluetooth controller**: `-qcaadv` patches `bluetoothd` process-wide; use WCN6855 as the only Bluetooth controller.
 
