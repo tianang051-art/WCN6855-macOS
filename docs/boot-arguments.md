@@ -8,7 +8,7 @@ Boot arguments go in OpenCore's `boot-args`. Runtime switches are set with `sudo
 |---|---|---|
 | `-btlfxboardid` | BlueToolFixup | Applies the board-id fix `bluetoothd` needs to start the controller with SMBIOS MacPro7,1 on Tahoe. Required |
 | `-btlfxlemask` | BlueToolFixup | Widens the LE event mask. Without it LE mice, keyboards and game controllers connect but never pair |
-| `-qcaadv` | BlueToolFixup, IntelBTPatcher | Turns on LE advertising, extended scanning and connections, and the Qualcomm HCI handling. Needed for iPhones to find the Mac (AirDrop, Handoff) and for Instant Hotspot. Only active on macOS 25G332 and 25G342 |
+| `-qcaadv` | BlueToolFixup, IntelBTPatcher | Turns on LE advertising, extended scanning and connections, and the Qualcomm HCI handling. Needed for iPhones to find the Mac (AirDrop, Handoff) and for Instant Hotspot. Only active on macOS 25G332, 25G342 and 25G429 |
 | `-qcaadvoff` | BlueToolFixup, IntelBTPatcher | Forces the `-qcaadv` path off |
 | `-qcarpaoff` | BlueToolFixup | Turns off the peer-address handling added in experimental.7 and .8 |
 | `-qcabsleepoff` | BlueToolFixup experimental.9 | Disables both new sleep guards; retains experimental.8 behavior |
@@ -17,12 +17,12 @@ Boot arguments go in OpenCore's `boot-args`. Runtime switches are set with `sudo
 | `-qcaadvretryoff` | IntelBTPatcher experimental.10 | Turns off the new address retry: the random address of an advertising set is no longer sent again before the set is first enabled |
 | `-qcanodupfilter` | IntelBTPatcher experimental.10 | Optional comparison, off unless given: switches the duplicate filter off in extended scan requests. Its effect on the Qualcomm controller and on power use is not measured |
 | `-qcadupfilteroff` | IntelBTPatcher experimental.10 | Forces that comparison off, even when `-qcanodupfilter` is present |
-| `-qcabtoff` | BluetoothWCN7850 | Disables the firmware loader |
-| `qcabt_stage=<n>` | BluetoothWCN7850 | Stops the loader before stage n, for diagnosis |
+| `-qcabtoff` | BluetoothWCN6855 | Disables the firmware loader |
+| `qcabt_stage=<n>` | BluetoothWCN6855 | Stops the loader before stage n, for diagnosis |
 
 Boot once without `-qcaadv` before every macOS update.
 
-The background, validation and diagnostic keys are in [`bluetooth/docs/continuity-experimental.md`](../bluetooth/docs/continuity-experimental.md) and the `experimental-*.md` files beside it. The three experimental.10 arguments need `-qcaadv`.
+The background, validation and diagnostic keys are in [bluetooth/docs/continuity-experimental.md](bluetooth/docs/continuity-experimental.md) and the `experimental-*.md` files beside it. The three experimental.10 arguments need `-qcaadv`.
 
 ## Wi-Fi
 
@@ -30,11 +30,11 @@ The background, validation and diagnostic keys are in [`bluetooth/docs/continuit
 |---|---|
 | `itlwm_cc=<CC>` | Two-letter country code. Passed to the firmware, which then opens the channels that country allows |
 | `itlwm_he=1` | Turns on Wi-Fi 6 (802.11ax). Works on the test machine; 160 MHz channels need `-qwzhe160` too |
-| `-qwzhe160` | With `itlwm_he=1`: an 802.11ax join uses the access point's 160 MHz channel when the access point runs one. Without it joins are never wider than 80 MHz. Works on the test machine (2 streams at 160 MHz) |
-| `-itlwmwpa3` | Turns on WPA3-Personal (SAE) and management frame protection. macOS is then shown WPA3 networks as WPA3 and joins them with the SAE exchange; without it every WPA2/WPA3 network is joined as WPA2, as before. Works on the test machine against a WPA2/WPA3 router |
-| `qwzawdlsamechan=1` | The AirDrop radio starts on the channel Wi-Fi is on when that is 44 or 149, instead of on 149 beside it: the radio then never changes channel for AirDrop. `=2` is the same with the AirDrop interface started on a copy of the Wi-Fi channel setting instead of its own 20 MHz channel. On the test machine (form 1, set by hand) it starts cleanly beside a 160 MHz link and hears well, but stops hearing other devices' broadcast frames after any Wi-Fi scan: use it only together with `qwzawdlscanfix` once that is proven. Without it nothing changes |
-| `qwzawdlscanfix=N` | With the AirDrop radio on the Wi-Fi channel: after each Wi-Fi scan the AirDrop interface is put back so that it hears again. 1 = brought up again, 2 = taken down and up, 3 = restarted, 4 = stopped and started (the step seen to restore reception). Not yet tested on hardware; without it nothing changes |
-| `qwzawdlscanhold=1` | With the AirDrop radio on the Wi-Fi channel: ordinary scans are answered from the list of networks already known and never reach the firmware (joins and hotspot scans still scan for real). An alternative to `qwzawdlscanfix`; the network list then goes stale. Off unless given |
+| `-qwzhe160` | With `itlwm_he=1`: an 802.11ax join uses the access point's 160 MHz channel when the access point runs one. Without it joins stop at 80 MHz. `debug.qwz.he160` is the same switch while running |
+| `-itlwmwpa3` | Turns on WPA3-Personal (SAE) and management frame protection. macOS is then shown WPA3 networks as WPA3 instead of WPA2. Without it a WPA3-only network is not offered |
+| `qwzawdlsamechan=1` | The AirDrop radio starts on the channel Wi-Fi is on when that is 44 or 149, instead of on 149 beside it. `=2` is the same with the AirDrop interface started on a copy of the Wi-Fi channel setting instead of its own. Meant to be paired with `qwzawdlscanfix` once that is proven. Without it nothing changes |
+| `qwzawdlscanfix=N` | With the AirDrop radio on the Wi-Fi channel: after each Wi-Fi scan the AirDrop interface is put back on the channel it is using. 1 restarts it, 2 and 4 rewrite the channel, 3 asks the firmware to keep it there while scanning. 1 is the tested value. `debug.qwz.nativescanfix` is the same switch while running |
+| `qwzawdlscanhold=1` | With the AirDrop radio on the Wi-Fi channel: ordinary scans are answered from the list of networks already known instead of scanning. An alternative to `qwzawdlscanfix`; the network list then goes stale. Off unless given |
 | `-novht` | Falls back to 802.11n |
 | `-noht40` | 20 MHz channels only on 802.11n |
 | `-qwzoff` | Disables the driver |
@@ -47,14 +47,14 @@ The background, validation and diagnostic keys are in [`bluetooth/docs/continuit
 
 | Argument | What it does |
 |---|---|
-| `-qwzawdlnative` | Master switch. Creates the `awdl0` interface inside the Wi-Fi kext. Only on macOS builds the driver has verified (25G241, 25G332, 25G342) |
+| `-qwzawdlnative` | Master switch. Creates the `awdl0` interface inside the Wi-Fi kext. Only on macOS builds the driver has verified (25G241, 25G332, 25G342, 25G429); later 26.7.x security updates on the same kernel train activate only when the runtime `IO80211AWDLProtocol` vtable anchor check passes |
 | `-itlawdlnativeup` | Lets `awdl0` accept macOS's AWDL requests |
 | `-itlawdlcoexdata` | Carries AirDrop data while the Mac stays on its Wi-Fi network |
 | `-itlawdlmitx` | Transmits the AWDL master indication frames macOS prepares |
 | `-itlawdlelicit` | Adds the peer fields to AWDL sync frames so that other devices answer |
 | `-qwzawdlmanual` | Does not start the AirDrop radio automatically after a join |
 | `-qwzawdlpeerpauseoff` | Sends without waiting for the receiver's listening windows |
-| `-qwzawdldatastrict` | Decodes received AirDrop data frames as the builds before `w10` did, without the correction for the per-frame extension and presence fields |
+| `-qwzawdldatastrict` | Decodes received AirDrop data frames as the builds before w10 did, without the correction for the per-frame extension and presence fields |
 | `-itlawdlanybuild` | Skips the macOS build check. For development only; the class layout may not match |
 
 The tested machine uses the first five, and for Wi-Fi `itlwm_he=1`, `-qwzhe160` and `-itlwmwpa3`. The names starting with `-itlawdl` are kept from ForbiddenItlwm so the two trees stay comparable.
@@ -63,7 +63,7 @@ The tested machine uses the first five, and for Wi-Fi `itlwm_he=1`, `-qwzhe160` 
 
 | Switch | Default | What it does |
 |---|---|---|
-| `debug.qwz.publish` | | Write 1 to publish the log ring as `QwzMacLog` in the I/O Registry |
+| `debug.qwz.publish` |  | Write 1 to publish the log ring as `QwzMacLog` in the I/O Registry |
 | `debug.qwz.nativescanrest` | 120 | While an AirDrop transfer runs, background scans are answered from the known-network list and a real scan runs at most once in this many seconds. 0 turns this off |
 | `debug.qwz.monrate` | 24 | Send rate of the AirDrop radio in Mbit/s (6 to 54). 0 uses the firmware's own |
 | `debug.qwz.nativeresend` | 6 | How often an unacknowledged AirDrop data frame is sent |
