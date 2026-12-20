@@ -32,7 +32,7 @@ The background, validation and diagnostic keys are in [`bluetooth/docs/continuit
 | `itlwm_he=1` | Turns on Wi-Fi 6 (802.11ax). Works on the test machine; 160 MHz channels need `-qwzhe160` too |
 | `-qwzhe160` | With `itlwm_he=1`: an 802.11ax join uses the access point's 160 MHz channel when the access point runs one. Without it joins are never wider than 80 MHz. Works on the test machine (2 streams at 160 MHz) |
 | `-itlwmwpa3` | Turns on WPA3-Personal (SAE) and management frame protection. macOS is then shown WPA3 networks as WPA3 instead of WPA2. On the test machine a WPA3-only network joins; with the switch off it is not offered. Transition mode (mixed WPA2/WPA3) does not work |
-| `qwzawdlsamechan=1` | The AirDrop radio starts on the channel Wi-Fi is on when that is 44 or 149, instead of on 149 beside it. `=2` is the same with the AirDrop interface started on a copy of the Wi-Fi channel setting instead of its own. Meant to be paired with `qwzawdlscanfix` once that is proven. Without it nothing changes |
+| `qwzawdlsamechan=1` | The AirDrop radio starts on the channel Wi-Fi is on when that is 44 or 149, instead of on 149 beside it. `=2` is the same with the AirDrop interface started on a copy of the Wi-Fi channel setting instead of its own. Meant to be paired with `qwzawdlscanfix` once that is proven; the configuration v0.0.10 was verified with on the tested machine runs `=2` without scanfix. Without it nothing changes |
 | `qwzawdlscanfix=N` | With the AirDrop radio on the Wi-Fi channel: after each Wi-Fi scan the AirDrop interface is put back on the channel it is using. 1 restarts it, 2 and 4 rewrite the channel, 3 asks the firmware to keep it there while scanning. 1 is the tested value. `debug.qwz.nativescanfix` is the same switch while running |
 | `qwzawdlscanhold=1` | With the AirDrop radio on the Wi-Fi channel: ordinary scans are answered from the list of networks already known and never reach the firmware (joins and hotspot scans still scan for real). An alternative to `qwzawdlscanfix`; the network list then goes stale. Off unless given |
 | `-novht` | Falls back to 802.11n |
@@ -52,6 +52,7 @@ The background, validation and diagnostic keys are in [`bluetooth/docs/continuit
 | `-itlawdlcoexdata` | Carries AirDrop data while the Mac stays on its Wi-Fi network |
 | `-itlawdlmitx` | Transmits the AWDL master indication frames macOS prepares |
 | `-itlawdlelicit` | Adds the peer fields to AWDL sync frames so that other devices answer |
+| `-itlawdlhideinfra` | Test flag (#24): removes the infrastructure BSSID/channel and address fields from the Data Path State TLV in AWDL sync frames, so peers do not learn which Wi-Fi network and channel the Mac is on. In the tested machine's configuration; without it nothing changes |
 | `-qwzawdlmanual` | Does not start the AirDrop radio automatically after a join |
 | `-qwzawdlpeerpauseoff` | Sends without waiting for the receiver's listening windows |
 | `-qwzawdldatastrict` | Decodes received AirDrop data frames as the builds before `w10` did, without the correction for the per-frame extension and presence fields |
