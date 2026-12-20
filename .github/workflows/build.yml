@@ -143,8 +143,10 @@ jobs:
             IntelBTPatcher.kext    Lilu plug-in, Continuity-patched build
 
           Copy all four into EFI/OC/Kexts, list them in Kernel > Add in config.plist
-          (AirportWCN6855, BluetoothWCN6855, BlueToolFixup, IntelBTPatcher), and keep
-          Lilu.kext loaded: the two plug-ins do nothing without it.
+          after Lilu.kext, in this order: BlueToolFixup, IntelBTPatcher,
+          BluetoothWCN6855, AirportWCN6855 (the last with MinKernel 25.0.0). The two
+          plug-ins do nothing without Lilu. Full steps (USB port map, Bluetooth
+          NVRAM keys, DeviceProperties): docs/install.md in the repository.
 
           Boot-args used by the hardware this was verified on (single line):
           -btlfxboardid itlwm_cc=CN itlwm_he=1 -itlwmwpa3 -btlfxlemask -qcaadv -qwzawdlnative -itlawdlnativeup -itlawdlcoexdata -itlawdlmitx -itlawdlelicit qwzawdlsamechan=2 -itlawdlhideinfra
