@@ -34,12 +34,12 @@ Do not also load itlwm, AirportItlwm, BTLEAdvFixup or IntelBTUnified. If your co
 Add to `NVRAM → Add → 7C436110-AB2A-4BBB-A880-FE41995C9F82 → boot-args`:
 
 ```text
-itlwm_cc=US itlwm_he=1 -itlwmwpa3 -btlfxboardid -btlfxlemask -qcaadv -qwzawdlnative -itlawdlnativeup -itlawdlcoexdata -itlawdlmitx -itlawdlelicit
+itlwm_cc=US itlwm_he=1 -itlwmwpa3 -btlfxboardid -btlfxlemask -qcaadv -qwzawdlnative -itlawdlnativeup -itlawdlcoexdata -itlawdlmitx -itlawdlelicit qwzawdlsamechan=2 -itlawdlhideinfra
 ```
 
 Use your own country code in `itlwm_cc`. What each argument does is in [boot-arguments.md](boot-arguments.md).
 
-For a first boot, leave out `-qcaadv` and the five AirDrop arguments. Check that plain Wi-Fi and Bluetooth work, then add them.
+For a first boot, leave out `-qcaadv`, the five AirDrop arguments, `qwzawdlsamechan=2` and `-itlawdlhideinfra`. Check that plain Wi-Fi and Bluetooth work, then add them.
 
 ## 4. Bluetooth NVRAM values
 
