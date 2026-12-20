@@ -1,20 +1,20 @@
-# BluetoothWCN7850
+# BluetoothWCN6855
 
-Bluetooth for the **Qualcomm WCN7850** (FastConnect 7800) on macOS. The chip's Bluetooth half is a USB device (`0489:e10a`) that boots with only a ROM; this kext pushes Qualcomm's RAM patch and NVM into it at boot, the way Linux's `btusb` does, and macOS's own Bluetooth stack takes it from there. The Wi-Fi half is in [`../wifi/`](../wifi/); status, install steps and boot arguments for both are in the [top-level README](../README.md).
+Bluetooth for the **Qualcomm WCN6855** (FastConnect 6900 / QCNFA765) on macOS. The chip's Bluetooth half is a USB device (`04CA:3A26` in the tested machine) that boots with only a ROM; this kext pushes Qualcomm's RAM patch and NVM into it at boot, the way Linux's `btusb` does, and macOS's own Bluetooth stack takes it from there. The Wi-Fi half is in [`../wifi/`](../wifi/); status, install steps and boot arguments for both are in the [top-level README](../README.md).
 
-**Tested on:** MSI MAG X870 Tomahawk WiFi (onboard WCN7850), macOS 26.7.1 Tahoe, OpenCore, SMBIOS MacPro7,1. Pairing, A2DP audio and LE devices work; the controller shows up in System Information with its own address.
+**Tested on:** ASUS TUF A14 FA401UU (WCN6855 2.1, Bluetooth `04CA:3A26`, ROM `0x00130201`), macOS Tahoe 26.7.4 (25G429), OpenCore. Pairing, A2DP audio and LE devices work; the controller shows up in System Information with its own address.
 
 ## What gets built
 
 Three kexts, all needed together:
 
-- `BluetoothWCN7850.kext`: the firmware loader in `kext/`.
+- `BluetoothWCN6855.kext`: the firmware loader in `kext/`.
 - `BlueToolFixup.kext`: [BrcmPatchRAM](https://github.com/acidanthera/BrcmPatchRAM)'s, with `patches/bluetoolfixup-continuity.patch` and the files it takes from `compat/`. It carries the board-id fix for macOS 26, the LE event mask that lets LE devices pair (`-btlfxlemask`), and the opt-in advertising path (`-qcaadv`).
 - `IntelBTPatcher.kext`: [IntelBluetoothFirmware](https://github.com/OpenIntelWireless/IntelBluetoothFirmware)'s, with `patches/intelbtpatcher-continuity.patch`: the HCI handling for this controller.
 
 The two companions are fetched at the commits pinned in `dependencies.lock.json`. The stock builds do not work for this controller.
 
-The advertising path is experimental and restricted to Tahoe builds 25G332 and 25G342: see [docs/continuity-experimental.md](docs/continuity-experimental.md) and the two `experimental-*.md` notes for what it changes, how it was validated and its limits.
+The advertising path is experimental and restricted to Tahoe builds 25G332, 25G342 and 25G429: see [docs/continuity-experimental.md](docs/continuity-experimental.md) and the two `experimental-*.md` notes for what it changes, how it was validated and its limits.
 
 [Experimental.10](docs/experimental-10-advertising.md), shipped in release 1.0.0 beta 3, adds an address retry before advertising starts and an opt-in discovery comparison. It replaces only IntelBTPatcher and keeps BlueToolFixup experimental.9's sleep guards. Hardware verification is partial; the new switches and rollback are documented in that note.
 
@@ -24,9 +24,9 @@ Native Apple Watch application approval passed one hardware test with the instal
 
 ## Install
 
-**Before anything else: USB port mapping.** macOS only uses the first 15 ports of each USB controller, and on this board the Bluetooth controller sits on port 17 of the chipset controller (`XH00`), so without a port map the device does not even appear in `ioreg`. Make a map with [USBToolBox](https://github.com/USBToolBox/tool) (or USBMap) that includes the Bluetooth port; check with `ioreg -p IOUSB` that a device `0489:e10a` is listed before installing anything from here.
+**Before anything else: USB port mapping.** macOS only uses the first 15 ports of each USB controller, so without a port map the Bluetooth controller may not appear in `ioreg` at all. Make a map with [USBToolBox](https://github.com/USBToolBox/tool) (or USBMap) that includes the Bluetooth port; check with `ioreg -p IOUSB` that the Bluetooth device is listed before installing anything from here.
 
-1. `Kernel → Add`: `Lilu.kext`, then `BlueToolFixup.kext` and `IntelBTPatcher.kext` (the builds from this repository; both are Lilu plug-ins), then `BluetoothWCN7850.kext`.
+1. `Kernel → Add`: `Lilu.kext`, then `BlueToolFixup.kext` and `IntelBTPatcher.kext` (the builds from this repository; both are Lilu plug-ins), then `BluetoothWCN6855.kext`.
 2. `NVRAM → Add → 7C436110-AB2A-4BBB-A880-FE41995C9F82`: add `-btlfxboardid -btlfxlemask` to `boot-args`, and `-qcaadv` for AirDrop discovery, Handoff and Instant Hotspot (see [boot arguments](../docs/boot-arguments.md)); `bluetoothExternalDongleFailed` = `00`; `bluetoothInternalControllerInfo` = 14 zero bytes. Put the same two keys under `NVRAM → Delete`.
 3. Reboot.
 
@@ -36,9 +36,9 @@ Why the companions: Tahoe's `bluetoothd` boots the controller through a UART on 
 
 - Headset microphones are telephone quality (8 kHz CVSD). macOS enables wideband speech only through Apple and Broadcom vendor commands; a third-party controller stays narrowband. Playback is unaffected.
 - Sleep/wake and a boot after a full power cut are not verified yet.
-- Only `0489:e10a` with ROM `0x00190200` is tested. The other WCN785x USB ids from Linux are in `Info.plist` and share the firmware; WCN6855 would need its own files.
+- Only `04CA:3A26` with ROM `0x00130201` (WCN6855 2.1, in the tested FA401UU) is verified. Other WCN6855 Bluetooth USB ids are untested.
 
-Diagnostics: the kext publishes `Log`, `Stage` and `LastResult` in the I/O Registry (`ioreg -r -c BluetoothWCN7850 -w0`); `-qcabtoff` disables it, `qcabt_stage=<n>` parks it before a stage. `tools/qcabt` does the same download from userspace. The bring-up log with every wrong turn is in [docs/04-bringup.md](docs/04-bringup.md).
+Diagnostics: the kext publishes `Log`, `Stage` and `LastResult` in the I/O Registry (`ioreg -r -c BluetoothWCN6855 -w0`); `-qcabtoff` disables it, `qcabt_stage=<n>` parks it before a stage. `tools/qcabt` does the same download from userspace. The bring-up log with every wrong turn is in [docs/04-bringup.md](docs/04-bringup.md).
 
 ## Building
 
