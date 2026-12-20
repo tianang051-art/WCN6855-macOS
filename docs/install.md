@@ -1,29 +1,29 @@
 # Install
 
-For a hackintosh with OpenCore and a Qualcomm WCN7850. Tested on an MSI MAG X870E Tomahawk WiFi with macOS Tahoe 26.7.2 (25G332) and 26.7.3 (25G342), SMBIOS MacPro7,1.
+For a hackintosh with OpenCore and a Qualcomm WCN6855 (FastConnect 6900 / QCNFA765). Tested on an ASUS TUF A14 FA401UU with macOS Tahoe 26.7.4 (25G429); the measurements in the top-level README were taken on 26.7.3 (25G342), and v0.0.10 was re-verified on 25G429.
 
 Keep a bootable copy of your working EFI on a USB stick before you start.
 
 ## 1. Map the USB ports first
 
-macOS uses only the first 15 ports of each USB controller. On the tested board the Bluetooth controller sits on port 17 of the chipset controller (`XH00`), so without a port map it never appears.
+macOS uses only the first 15 ports of each USB controller. The Bluetooth half of the WCN6855 is a USB device (`04CA:3A26` in the tested machine), so without a port map that includes its port it never appears.
 
 Make a map with [USBToolBox](https://github.com/USBToolBox/tool) that includes the Bluetooth port. Before installing anything from here, check that the device is listed:
 
 ```
-ioreg -p IOUSB | grep -i -B2 -A2 e10a
+ioreg -p IOUSB | grep -i -B2 -A2 3a26
 ```
 
 A port map finds each USB controller by its place on the PCI bus. Adding, removing or moving a PCIe card or an M.2 drive can renumber the buses; the map then matches nothing, and Bluetooth is gone after the next boot although nothing in the EFI changed. Run the check above after any such change, and make the map again if the device is missing.
 
 ## 2. Kexts
 
-Take the four kexts from the [latest release](https://github.com/Marc051297/WCN7850-macOS/releases), or build them (see the README), and copy them to `EFI/OC/Kexts`. In `Kernel → Add`, in this order after `Lilu.kext`:
+Take the four kexts from the [latest release](https://github.com/tianang051-art/WCN6855-macOS/releases) — all four from the same build — or build them (see the README), and copy them to `EFI/OC/Kexts`. In `Kernel → Add`, in this order after `Lilu.kext`:
 
 1. `BlueToolFixup.kext`
 2. `IntelBTPatcher.kext`
-3. `BluetoothWCN7850.kext`
-4. `AirportWCN7850.kext`, with `MinKernel` `25.0.0`
+3. `BluetoothWCN6855.kext`
+4. `AirportWCN6855.kext`, with `MinKernel` `25.0.0`
 
 All three Bluetooth kexts must come from this repository. The stock BlueToolFixup and IntelBTPatcher lack the changes that make LE devices pair and that let iPhones find the Mac.
 
@@ -33,15 +33,13 @@ Do not also load itlwm, AirportItlwm, BTLEAdvFixup or IntelBTUnified. If your co
 
 Add to `NVRAM → Add → 7C436110-AB2A-4BBB-A880-FE41995C9F82 → boot-args`:
 
-```
-itlwm_cc=US -qwzawdlnative -itlawdlnativeup -itlawdlcoexdata -itlawdlmitx -itlawdlelicit -btlfxboardid -btlfxlemask -qcaadv
+```text
+itlwm_cc=US itlwm_he=1 -itlwmwpa3 -btlfxboardid -btlfxlemask -qcaadv -qwzawdlnative -itlawdlnativeup -itlawdlcoexdata -itlawdlmitx -itlawdlelicit
 ```
 
 Use your own country code in `itlwm_cc`. What each argument does is in [boot-arguments.md](boot-arguments.md).
 
 For a first boot, leave out `-qcaadv` and the five AirDrop arguments. Check that plain Wi-Fi and Bluetooth work, then add them.
-
-Optional, each off unless given: `itlwm_he=1` for Wi-Fi 6 (802.11ax), `-qwzhe160` with it for 160 MHz channels, and `-itlwmwpa3` for WPA3-Personal. The tested machine boots with all three.
 
 ## 4. Bluetooth NVRAM values
 
@@ -54,22 +52,19 @@ Under the same GUID in `NVRAM → Add`:
 
 Put the same two keys under `NVRAM → Delete` so OpenCore rewrites them at each boot.
 
-## 5. Wi-Fi device property
+## 5. Wi-Fi device properties
 
-In `DeviceProperties → Add`, for the PCI path of the Wi-Fi card:
+In `DeviceProperties → Add`, for the PCI path of the Wi-Fi card (e.g. `PciRoot(0x0)/Pci(0x2,0x2)/Pci(0x0,0x0)`):
 
 | Key | Type | Value |
 |---|---|---|
-| `pci-aspm-default` | Number | `0` |
+| `model` | String | `Qualcomm FastConnect 6900 (WCN6855)` |
+| `device_type` | String | `Network controller` |
+| `pci-aspm-default` | Data | `<00000000>` |
 
-Without it macOS enables ASPM L1 on the link, and the link drops during idle and display sleep.
+Without `pci-aspm-default` macOS enables ASPM L1 on the link, and the link drops during idle and display sleep.
 
-## 6. Firmware settings that mattered on the tested board
-
-- ErP enabled. It cuts standby power to the module in S3; the driver reloads the firmware on every wake.
-- Resume by PCI-E device disabled.
-
-## 7. Check after the reboot
+## 6. Check after the reboot
 
 ```
 ioreg -l -w0 | grep -o '"QwzAWDLRadioBuild" = "[^"]*"'
@@ -77,7 +72,7 @@ ifconfig awdl0 | head -3
 ioreg -l -w0 -d 1 | grep QcaContinuity
 ```
 
-- The first line names the Wi-Fi build (`w10-20261129` in 1.0.0 beta 3). It is only there with the AirDrop arguments; `kmutil showloaded | grep WCN7850` shows the loaded kexts in any case.
+- The first line names the Wi-Fi build. It is only there with the AirDrop arguments; `kmutil showloaded | grep WCN6855` shows the loaded kexts in any case.
 - `awdl0` should exist and be up once Wi-Fi has joined a network.
 - With `-qcaadv`, `QcaContinuityBuildAllowed` should be `Yes`.
 
@@ -97,7 +92,7 @@ The ring holds addresses of nearby networks and devices. Remove them before post
 ## Updating macOS
 
 1. Boot once without `-qcaadv`, then update.
-2. After the update, AirDrop and the Bluetooth advertising path stay off until the new build has been verified in the source. Plain Wi-Fi and Bluetooth keep working.
+2. After the update, AirDrop and the Bluetooth advertising path activate only on verified builds (25G332, 25G342, 25G429); later 26.7.x security updates on the same kernel train activate `awdl0` only when the runtime vtable anchor check passes. Plain Wi-Fi and Bluetooth keep working either way.
 
 ## Turning things off
 
