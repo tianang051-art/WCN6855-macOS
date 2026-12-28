@@ -15,7 +15,7 @@ def check(path, build):
               for name, body in re.findall(r'uint8_t\s+(\w+)\[\]\s*=\s*\{(.*?)\}', source, re.S)}
     data = path.read_bytes()
     results = []
-    if build == '25G429':
+    if build in ('25G429', '25G450'):
         sites = [
             ('advertising', '2673', 4),
             ('randomAddress', '2674', 9),
@@ -45,7 +45,7 @@ def check(path, build):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('binary', type=Path, help='Pristine bluetoothd, or run before enabling -qcaadv')
-    parser.add_argument('--build', required=True, choices=('25G241', '25G332', '25G342', '25G429'))
+    parser.add_argument('--build', required=True, choices=('25G241', '25G332', '25G342', '25G429', '25G450'))
     args = parser.parse_args()
     result = check(args.binary, args.build)
     print(json.dumps(result, indent=2))

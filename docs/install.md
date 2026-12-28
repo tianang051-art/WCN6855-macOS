@@ -1,6 +1,6 @@
 # Install
 
-For a hackintosh with OpenCore and a Qualcomm WCN6855 (FastConnect 6900 / QCNFA765). Tested on an ASUS TUF A14 FA401UU with macOS Tahoe 26.7.4 (25G429); the measurements in the top-level README were taken on 26.7.3 (25G342), and v0.0.10 was re-verified on 25G429.
+For a hackintosh with OpenCore and a Qualcomm WCN6855 (FastConnect 6900 / QCNFA765). Tested on an ASUS TUF A14 FA401UU with macOS Tahoe 26.7.5 (25G450); earlier measurements in the top-level README were taken on 26.7.3 (25G342) and re-verified on 26.7.4 (25G429).
 
 Keep a bootable copy of your working EFI on a USB stick before you start.
 
@@ -92,7 +92,7 @@ The ring holds addresses of nearby networks and devices. Remove them before post
 ## Updating macOS
 
 1. Boot once without `-qcaadv`, then update.
-2. After the update, AirDrop and the Bluetooth advertising path activate only on verified builds (25G332, 25G342, 25G429); later 26.7.x security updates on the same kernel train activate `awdl0` only when the runtime vtable anchor check passes. Plain Wi-Fi and Bluetooth keep working either way.
+2. After the update, AirDrop and the Bluetooth advertising path activate only on verified builds (25G332, 25G342, 25G429, 25G450); later 26.7.x security updates on the same kernel train activate `awdl0` only when the runtime vtable anchor check passes. Plain Wi-Fi and Bluetooth keep working either way.
 
 ## Turning things off
 

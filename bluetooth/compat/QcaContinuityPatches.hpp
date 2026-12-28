@@ -86,9 +86,11 @@ static const uint8_t extendedConnectionReplace2672[] = {
     0xbf,0x01,0x00,0x00,0x00,0x90,0x90, 0xe8,0x1f,0x3a,0xd1,0xff,
     0x48,0x8d,0x05,0xf9,0x19,0x64,0x00, 0x4c,0x8b,0x20 };
 static_assert(sizeof(extendedConnectionFind2672) == sizeof(extendedConnectionReplace2672), "patch size");
-// macOS 26.7.4 (25G429), from the installed system binary (SHA-256 79c67e6dc6d2bfca...).
-// Its advertising and scanning sites are byte-identical to 26.7.3's. Only randomAddress and
-// the two extendedConnection setter sites shifted call displacements (all unique, single-page).
+// macOS 26.7.4 (25G429, x86_64 SHA-256 79c67e6dc6d2bfca...) and 26.7.5 (25G450, x86_64
+// SHA-256 5a0e82658908b61c...), from the installed system binaries.
+// Their advertising and scanning sites are byte-identical to 26.7.3's; randomAddress and
+// the two extendedConnection setter sites shifted call displacements in 26.7.4 and stayed
+// byte-identical in 26.7.5 (all 5 sites unique, single-page).
 static const uint8_t randomAddressFind2674[] = {
     0x83,0xb8,0x34,0x03,0x00,0x00,0x03, 0x77,0x2a, 0x31,0xff, 0xe8,0xe2,0x6a,0xce,0xff };
 static const uint8_t randomAddressReplace2674[] = {

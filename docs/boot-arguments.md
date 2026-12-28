@@ -8,7 +8,7 @@ Boot arguments go in OpenCore's `boot-args`. Runtime switches are set with `sudo
 |---|---|---|
 | `-btlfxboardid` | BlueToolFixup | Applies the board-id fix `bluetoothd` needs to start the controller with SMBIOS MacPro7,1 on Tahoe. Required |
 | `-btlfxlemask` | BlueToolFixup | Widens the LE event mask. Without it LE mice, keyboards and game controllers connect but never pair |
-| `-qcaadv` | BlueToolFixup, IntelBTPatcher | Turns on LE advertising, extended scanning and connections, and the Qualcomm HCI handling. Needed for iPhones to find the Mac (AirDrop, Handoff) and for Instant Hotspot. Only active on macOS 25G332, 25G342 and 25G429 |
+| `-qcaadv` | BlueToolFixup, IntelBTPatcher | Turns on LE advertising, extended scanning and connections, and the Qualcomm HCI handling. Needed for iPhones to find the Mac (AirDrop, Handoff) and for Instant Hotspot. Only active on macOS 25G332, 25G342, 25G429 and 25G450 |
 | `-qcaadvoff` | BlueToolFixup, IntelBTPatcher | Forces the `-qcaadv` path off |
 | `-qcarpaoff` | BlueToolFixup | Turns off the peer-address handling added in experimental.7 and .8 |
 | `-qcabsleepoff` | BlueToolFixup experimental.9 | Disables both new sleep guards; retains experimental.8 behavior |
@@ -47,7 +47,7 @@ The background, validation and diagnostic keys are in [`bluetooth/docs/continuit
 
 | Argument | What it does |
 |---|---|
-| `-qwzawdlnative` | Master switch. Creates the `awdl0` interface inside the Wi-Fi kext. Only on macOS builds the driver has verified (25G241, 25G332, 25G342, 25G429); later 26.7.x security updates on the same kernel train activate only when the runtime `IO80211AWDLProtocol` vtable anchor check passes |
+| `-qwzawdlnative` | Master switch. Creates the `awdl0` interface inside the Wi-Fi kext. Only on macOS builds the driver has verified (25G241, 25G332, 25G342, 25G429, 25G450); later 26.7.x security updates on the same kernel train activate only when the runtime `IO80211AWDLProtocol` vtable anchor check passes |
 | `-itlawdlnativeup` | Lets `awdl0` accept macOS's AWDL requests |
 | `-itlawdlcoexdata` | Carries AirDrop data while the Mac stays on its Wi-Fi network |
 | `-itlawdlmitx` | Transmits the AWDL master indication frames macOS prepares |

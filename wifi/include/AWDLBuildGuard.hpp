@@ -44,6 +44,7 @@ constexpr VerifiedBuild kVerifiedBuilds[] = {
     {"25G332", "xnu-12377.161.15.701.48~2/RELEASE_X86_64"},   // macOS 26.7.2
     {"25G342", "xnu-12377.161.15.701.48~2/RELEASE_X86_64"},   // macOS 26.7.3
     {"25G429", "xnu-12377.161.15.702.20~3/RELEASE_X86_64"},   // macOS 26.7.4 (live kc-abi verified)
+    {"25G450", "xnu-12377.161.15.702.20~3/RELEASE_X86_64"},   // macOS 26.7.5 (same kernel, live verified)
 };
 // 26.7.4 (25G429) and later 26.7.x security updates on the same Tahoe kernel train:
 // allowed as "expected" only when the runtime IO80211AWDLProtocol vtable anchor check passes.

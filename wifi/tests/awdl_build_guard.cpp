@@ -38,6 +38,7 @@ int main() {
     assert(checkBuild(k2, "25G332") == BuildCheck::Verified);
     assert(checkBuild(k2, "25G342") == BuildCheck::Verified);
     assert(checkBuild(k4, "25G429") == BuildCheck::Verified);
+    assert(checkBuild(k4, "25G450") == BuildCheck::Verified);
     assert(checkBuild(k4, nullptr) == BuildCheck::Verified);
     assert(checkBuild(k5, "25G500") == BuildCheck::Expected);
     assert(checkBuild(k5, nullptr) == BuildCheck::Expected);
