@@ -4,10 +4,14 @@ Releases are on the [Releases page](https://github.com/tianang051-art/WCN6855-ma
 
 ## Unreleased
 
+## v0.0.11 (2026-12-28)
+
 ### macOS Tahoe 26.7.5 (`25G450`) Support
 
 - **Wi-Fi native AWDL (`awdl0`) verified on macOS 26.7.5 (`25G450`).** Confirmed `25G450` ships the same signed kernel (`xnu-12377.161.15.702.20~3/RELEASE_X86_64`) and matching `IO80211`/`IOSkywalk`/`AWDL` vtables (`IO80211AWDLProtocol` 568/568, `IO80211InfraProtocol` 668/668); added `25G450` to `kVerifiedBuilds` in `wifi/include/AWDLBuildGuard.hpp`.
-- **Bluetooth & Continuity (`bluetoothd`) adapted for macOS 26.7.5 (`25G450`).** Added `25G450` to `QcaBluetoothHci.hpp` and `check-continuity.py`. Verified against the pristine `25G450` x86_64 `bluetoothd` slice (`SHA-256 5a0e82658908b61c...`) that all 5 Continuity patch sites (`advertising2673`, `scanning2673`, `randomAddress2674`, `extendedConnection2674`, `extendedConnection2674b`) are byte-identical to `25G429` (`check-continuity.py --build 25G450` 5/5 unique single-page match, mask `0xe90`).
+- **Bluetooth & Continuity (`bluetoothd`) adapted for macOS 26.7.5 (`25G450`).** Added `25G450` to `QcaBluetoothHci.hpp` and `check-continuity.py`. Verified against the pristine `25G450` x86_64 `bluetoothd` slice (`SHA-256 5a0e82658908b61c...`) that all 5 Continuity patch sites (`advertising2673`, `scanning2673`, `randomAddress2674`, `extendedConnection2674`, `extendedConnection2674b`) are byte-identical to `25G429` (`check-continuity.py --build 25G450` 5/5 unique single-page match, mask `0xe90`). Live-verified on hardware (`QcaContinuityBuildAllowed = Yes`, `QcaContinuityPatchMask = 3728`, `awdl0` active).
+
+## v0.0.10 (2026-12-17)
 
 ### macOS Tahoe 26.7.4 (`25G429`) Support
 
