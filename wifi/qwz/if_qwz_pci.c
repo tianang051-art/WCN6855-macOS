@@ -333,6 +333,13 @@ struct qwz_pci_softc {
 	uint64_t		 wake_db;
 
 	/*
+	 * DMA memory for BHI SBL firmware image (e.g. 512 KB contiguous below 4 GB).
+	 * Kept across sleep/wake and firmware restarts so recovery never fails
+	 * due to low-memory fragmentation; freed only on detach.
+	 */
+	struct qwz_dmamem	*bhi_data;
+
+	/*
 	 * DMA memory for AMSS.bin firmware image.
 	 * This memory must remain available to the device until
 	 * the device is powered down.
@@ -1231,6 +1238,10 @@ qwz_pci_detach(struct device *self, int flags)
 		psc->cmd_ctxt = NULL;
 	}
 
+	if (psc->bhi_data) {
+		qwz_dmamem_free(sc->sc_dmat, psc->bhi_data);
+		psc->bhi_data = NULL;
+	}
 	if (psc->amss_data) {
 		qwz_dmamem_free(sc->sc_dmat, psc->amss_data);
 		psc->amss_data = NULL;
@@ -3393,28 +3404,33 @@ int
 qwz_mhi_fw_load_bhi(struct qwz_pci_softc *psc, uint8_t *data, size_t len)
 {
 	struct qwz_softc *sc = &psc->sc_sc;
-	struct qwz_dmamem *data_adm;
 	uint32_t seq, reg, status = MHI_BHI_STATUS_RESET;
 	uint64_t paddr;
 	int ret;
 
-	data_adm = qwz_dmamem_alloc(sc->sc_dmat, len, 0);
-	if (data_adm == NULL) {
-		printf("%s: could not allocate BHI DMA data buffer\n",
-		    sc->sc_dev.dv_xname);
-		return 1;
+	if (psc->bhi_data == NULL || QWZ_DMA_LEN(psc->bhi_data) < len) {
+		if (psc->bhi_data) {
+			qwz_dmamem_free(sc->sc_dmat, psc->bhi_data);
+			psc->bhi_data = NULL;
+		}
+		psc->bhi_data = qwz_dmamem_alloc(sc->sc_dmat, len, 0);
+		if (psc->bhi_data == NULL) {
+			printf("%s: could not allocate BHI DMA data buffer\n",
+			    sc->sc_dev.dv_xname);
+			return 1;
+		}
 	}
 
 	/* Copy firmware image to DMA memory. */
-	memcpy(QWZ_DMA_KVA(data_adm), data, len);
+	memcpy(QWZ_DMA_KVA(psc->bhi_data), data, len);
 
-	bus_dmamap_sync(sc->sc_dmat, QWZ_DMA_MAP(data_adm), 0, len,
+	bus_dmamap_sync(sc->sc_dmat, QWZ_DMA_MAP(psc->bhi_data), 0, len,
 	    BUS_DMASYNC_PREWRITE);
 
 	qwz_pci_write(sc, psc->bhi_off + MHI_BHI_STATUS, 0);
 
 	/* Set data physical address and length. */
-	paddr = QWZ_DMA_DVA(data_adm);
+	paddr = QWZ_DMA_DVA(psc->bhi_data);
 	qwz_pci_write(sc, psc->bhi_off + MHI_BHI_IMGADDR_HIGH, paddr >> 32);
 	qwz_pci_write(sc, psc->bhi_off + MHI_BHI_IMGADDR_LOW,
 	    paddr & 0xffffffff);
@@ -3444,7 +3460,6 @@ qwz_mhi_fw_load_bhi(struct qwz_pci_softc *psc, uint8_t *data, size_t len)
 		    __func__, status, psc->bhi_ee);
 	}
 
-	qwz_dmamem_free(sc->sc_dmat, data_adm);
 	return ret;
 }
 

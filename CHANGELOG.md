@@ -12,6 +12,7 @@ Releases are on the [Releases page](https://github.com/tianang051-art/WCN6855-ma
 - **Faster scanning with 11D stall bypass and tuned dwell/rest parameters.** `qwz_mac_11d_scan_start()` now skips the 11D offload scan stall when a country code is already active (`sc->new_alpha2`), and `qwz_wmi_start_scan_init()` tunes `dwell_time_active=30`, `dwell_time_passive=105`, `min_rest_time=25`, `max_rest_time=100`, and `WMI_SCAN_DWELL_MODE_CONSERVATIVE`.
 - **AWDL RX deduplication & `qwzcelldata` boot-arg.** Added a 64-slot / 250 ms unicast data deduplication ring (`addr2`, `tid`, `seq_ctrl`) in `qwz_mon_capture_rx_desc()` to prevent duplicate REO-exception/WBM frames from entering `awdl0`; added `qwzcelldata=0..2` boot-arg parsing in `if_qwz_pci.c`.
 - **Automatic PCIe ASPM L1 disable.** `IOPCIEDeviceWrapper` now calls `pciNub->setASPMState(this, 0)` on `start()` and wake (`setPowerState(1)`), eliminating the need for manual `pci-aspm-default` in OpenCore `DeviceProperties`.
+- **Persistent BHI DMA buffer reuse across firmware restarts and wake.** `qwz_mhi_fw_load_bhi()` now caches its 512 KB contiguous `<4GB` BHI DMA buffer in `psc->bhi_data` (matching `psc->amss_data`) and releases it only in `qwz_pci_detach()`, preventing `cannot allocate 524288 contiguous bytes below 4 GB` / `could not allocate BHI DMA data buffer` recovery loops after low-memory fragmentation.
 - **Log cleanup.** Replaced leftover `AirportWCN7850` / `WCN7850` log strings and comments with `AirportWCN6855` / `WCN6855`.
 
 ### Bluetooth & Continuity (`bt1.1.1`)
