@@ -9,7 +9,7 @@ extern "C" const char version[];
 #include "QcaBluetoothHci.hpp"
 
 static bool qcaContinuityEnabled {};
-static bool qcaEnableRetry {}, qcaNoDuplicateFilter {};
+static bool qcaEnableRetry {}, qcaNoDuplicateFilter {}, qcaScanRelax {};
 static const char *qcaOsBuild {};
 static IOLock *qcaStateLock {};
 static QcaBluetooth::State qcaState {};
@@ -51,6 +51,7 @@ static QcaCounter qcaEnableFailures {"QcaContinuityEnableAddressFailures", 0};
 static QcaCounter qcaEnableStale {"QcaContinuityEnableRetryStale", 0};
 static QcaCounter qcaScanEnableCommands {"QcaContinuityExtendedScanEnableCommands", 0};
 static QcaCounter qcaDuplicateRewrites {"QcaContinuityDuplicateFilterSubmissions", 0};
+static QcaCounter qcaScanRelaxRewrites {"QcaContinuityScanRelaxSubmissions", 0};
 static QcaCounter *qcaCounters[] = {&qcaTargetRequests, &qcaAsyncRequests, &qcaSyncRequests,
     &qcaOtherRequests, &qcaInvalidRequests, &qcaMissingBuffers, &qcaPrepareFailures,
     &qcaShortReads, &qcaMalformedCommands, &qcaCommands, &qcaGeneralAddresses,
@@ -58,7 +59,7 @@ static QcaCounter *qcaCounters[] = {&qcaTargetRequests, &qcaAsyncRequests, &qcaS
     &qcaScanInitCommands, &qcaScanInitFailures, &qcaAsyncCompletions,
     &qcaAsyncFailures, &qcaAsyncAddresses, &qcaAsyncMasks,
     &qcaEnableAddresses, &qcaEnableFailures, &qcaEnableStale,
-    &qcaScanEnableCommands, &qcaDuplicateRewrites};
+    &qcaScanEnableCommands, &qcaDuplicateRewrites, &qcaScanRelaxRewrites};
 static bool qcaCount(QcaCounter &counter) {
     const uint32_t count = uint32_t(OSIncrementAtomic(&counter.value)) + 1;
     if (count <= 4 || (count & (count - 1)) == 0) {
@@ -89,8 +90,10 @@ static void qcaInit(KernelPatcher &patcher) {
     qcaEnableRetry = qcaContinuityEnabled && !checkKernelArgument("-qcaadvretryoff");
     qcaNoDuplicateFilter = qcaContinuityEnabled && checkKernelArgument("-qcanodupfilter") &&
         !checkKernelArgument("-qcadupfilteroff");
+    qcaScanRelax = qcaContinuityEnabled && !checkKernelArgument("-qcascanrelaxoff");
     qcaNote("QcaContinuityEnableRetryRequested", qcaEnableRetry);
     qcaNote("QcaContinuityNoDuplicateFilterRequested", qcaNoDuplicateFilter);
+    qcaNote("QcaContinuityScanRelaxRequested", qcaScanRelax);
     qcaNote("QcaContinuityHciEnabled", qcaContinuityEnabled);
     for (auto *counter : qcaCounters) qcaNote(counter->key, 0);
     root->setProperty("QcaContinuityRevision", "1.1.0-experimental.10");
@@ -283,10 +286,13 @@ static IOReturn qcaRequest(void *that, IOService *provider, StandardUSB::DeviceR
     }
     const bool maskChanged = QcaBluetooth::widenEventMask(hci, size);
     const bool duplicateChanged = qcaNoDuplicateFilter && QcaBluetooth::disableDuplicateFilter(hci, size);
-    const IOReturn result = maskChanged || duplicateChanged ? qcaSend(that, provider, request, hci, size, timeout) :
+    const bool scanRelaxed = qcaScanRelax && QcaBluetooth::relaxScanDutyCycle(hci, size);
+    const IOReturn result = maskChanged || duplicateChanged || scanRelaxed ?
+        qcaSend(that, provider, request, hci, size, timeout) :
         original(that, provider, request, data, descriptor, length, completion, timeout);
-    if ((maskChanged || duplicateChanged) && result == kIOReturnSuccess) length = unsigned(size);
+    if ((maskChanged || duplicateChanged || scanRelaxed) && result == kIOReturnSuccess) length = unsigned(size);
     if (duplicateChanged && result == kIOReturnSuccess) qcaCount(qcaDuplicateRewrites);
+    if (scanRelaxed && result == kIOReturnSuccess) qcaCount(qcaScanRelaxRewrites);
     bool addressSent = false;
     if (result == kIOReturnSuccess && length == size) {
         if (enable.count && qcaReplayCurrent(owner, generation, epoch))

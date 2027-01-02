@@ -35,6 +35,10 @@ int main() {
     assert(start({1,0x20,8,0x1f,0,0,0,0,0,0,0},mask)==0);
     assert(mask.calls==0 && submissions.back()[3]==0x7f && submissions.back()[4]==0x1a);
     drainOne(); assert(mask.calls==1 && mask.status==0 && mask.bytes==11); idle();
+    Result extScan;
+    assert(start({0x41,0x20,8, 1,0,0x01, 0, 0xe0,0x01, 0x30,0x00},extScan)==0);
+    assert(extScan.calls==0 && submissions.back()[7]==0xc0 && submissions.back()[8]==0x03);
+    drainOne(); assert(extScan.calls==1 && extScan.status==0 && extScan.bytes==11); idle();
     Result general;
     assert(start({5,0x20,6,1,2,3,4,5,0xc6},general)==0);
     drainOne(); assert(qcaState.haveGeneral); idle();

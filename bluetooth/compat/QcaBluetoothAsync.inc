@@ -26,6 +26,7 @@ struct QcaAsyncRequest {
     uint32_t enablePrepared;
     bool maskChanged;
     bool duplicateChanged;
+    bool scanRelaxed;
 };
 static void qcaAsyncFailure(QcaAsyncRequest *context, IOReturn status, uint32_t bytes) {
     if (qcaCount(qcaAsyncFailures)) {
@@ -154,6 +155,7 @@ static void qcaAsyncComplete(void *owner, void *, IOReturn status, uint32_t byte
         if (status == kIOReturnSuccess && bytes == context->size) {
             if (context->maskChanged) qcaCount(qcaAsyncMasks);
             if (context->duplicateChanged) qcaCount(qcaDuplicateRewrites);
+            if (context->scanRelaxed) qcaCount(qcaScanRelaxRewrites);
             IOLockLock(qcaStateLock);
             if (qcaOwner == context->owner && qcaGeneration == context->generation) {
                 const uint16_t op = QcaBluetooth::opcode(context->command);
@@ -214,6 +216,7 @@ static IOReturn qcaAsyncStart(void *that, IOService *provider,
     lilu_os_memcpy(outgoing, hci, size);
     context->maskChanged = QcaBluetooth::widenEventMask(outgoing, size);
     context->duplicateChanged = qcaNoDuplicateFilter && QcaBluetooth::disableDuplicateFilter(outgoing, size);
+    context->scanRelaxed = qcaScanRelax && QcaBluetooth::relaxScanDutyCycle(outgoing, size);
     auto *buffer = IOBufferMemoryDescriptor::withBytes(outgoing, size, kIODirectionOut);
     if (!buffer) { qcaAsyncRelease(context); return kIOReturnNoMemory; }
     const auto prepared = buffer->prepare(kIODirectionOut);

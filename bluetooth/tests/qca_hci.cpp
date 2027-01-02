@@ -89,5 +89,27 @@ int main() {
     assert(!needsScanAddress(state, scan, sizeof(scan)));
     submitted(state, reset, sizeof(reset));
     assert(needsScanAddress(state, scan, sizeof(scan)));
-    std::puts("PASS: Qualcomm HCI bounds, privacy, address rotation, retry, reset and event masks");
+    // Extended scan duty-cycle relaxation (0x2041): 30ms/300ms (48/480) -> 30ms/600ms (48/960).
+    uint8_t extScan1m[] = {0x41,0x20,8, 1,0,0x01, 0, 0xe0,0x01, 0x30,0x00};
+    assert(relaxScanDutyCycle(extScan1m, sizeof(extScan1m)));
+    assert(extScan1m[7] == 0xc0 && extScan1m[8] == 0x03 && extScan1m[9] == 0x30 && extScan1m[10] == 0x00);
+    assert(!relaxScanDutyCycle(extScan1m, sizeof(extScan1m))); // already >= 600ms
+    // Dual-PHY (1M + Coded, phys=0x05): both relaxed independently.
+    uint8_t extScan2[] = {0x41,0x20,13, 1,0,0x05, 0, 0xe0,0x01, 0x30,0x00, 1, 0x40,0x01, 0x40,0x00};
+    assert(relaxScanDutyCycle(extScan2, sizeof(extScan2)));
+    assert((uint16_t(extScan2[7]) | uint16_t(extScan2[8]) << 8) == 960);
+    assert((uint16_t(extScan2[12]) | uint16_t(extScan2[13]) << 8) == 1280);
+    // Short foreground pairing burst (interval < 160 slots = 100ms) stays untouched.
+    uint8_t fastPair[] = {0x41,0x20,8, 1,0,0x01, 1, 0x60,0x00, 0x30,0x00};
+    assert(!relaxScanDutyCycle(fastPair, sizeof(fastPair)));
+    // Invalid PHYs / truncated / window > interval rejected cleanly.
+    uint8_t badPhy[] = {0x41,0x20,8, 1,0,0x02, 0, 0xe0,0x01, 0x30,0x00};
+    assert(!relaxScanDutyCycle(badPhy, sizeof(badPhy)));
+    uint8_t badWin[] = {0x41,0x20,8, 1,0,0x01, 0, 0x00,0x01, 0x00,0x02};
+    assert(!relaxScanDutyCycle(badWin, sizeof(badWin)));
+    // Legacy scan parameters (0x200B): 30ms/300ms -> 30ms/600ms.
+    uint8_t legScan[] = {0x0b,0x20,7, 0, 0xe0,0x01, 0x30,0x00, 1, 0};
+    assert(relaxScanDutyCycle(legScan, sizeof(legScan)));
+    assert((uint16_t(legScan[4]) | uint16_t(legScan[5]) << 8) == 960);
+    std::puts("PASS: Qualcomm HCI bounds, privacy, address rotation, retry, reset, scan relaxation and event masks");
 }

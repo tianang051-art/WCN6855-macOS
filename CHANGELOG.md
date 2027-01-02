@@ -18,6 +18,7 @@ Releases are on the [Releases page](https://github.com/tianang051-art/WCN6855-ma
 ### Bluetooth & Continuity (`bt1.1.1`)
 
 - **macOS 26.7.5 (`25G450`) sleep guards & peer-address (RPA) page guard support.** Audited the `25G450` x86_64 `bluetoothd` slice, added `QcaPeerAddress25G450.{S,hpp}` and `QcaSleep25G450.{S,hpp}`, and updated `QcaPageGuard.inc` so experimental.9 sleep guards (HID wake prevention & BLE idle-hold suppression) and RPA peer-address patches activate on `25G450` instead of being restricted to `25G342`.
+- **Background BLE scan duty-cycle relaxation for A2DP stability.** `QcaBluetooth::relaxScanDutyCycle()` in `IntelBTPatcher` relaxes continuous background BLE scans (`0x2041` / `0x200B` with interval ≥ 100 ms, such as macOS's 30 ms / 300 ms 10% Continuity scan) to ≤ 5% duty cycle (≥ 600 ms interval, capped at 1000 ms) while leaving short foreground pairing bursts untouched; prevents Classic A2DP audio queue overflows in dense BLE environments (opt out via `-qcascanrelaxoff`).
 - **WCN6855-only Bluetooth firmware.** Trimmed `bluetooth/scripts/fetch-firmware.sh` and `bluetooth/firmware/SHA256SUMS` to bundle only WCN6855 2.0/2.1 firmware (17 images, ~498 KB kext), removing unused WCN785x (`00190200`) blobs.
 
 ## v0.0.11 (2026-12-28)

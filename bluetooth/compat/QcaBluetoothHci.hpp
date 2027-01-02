@@ -234,6 +234,47 @@ inline bool disableDuplicateFilter(uint8_t *bytes, size_t size) {
     bytes[4] = 0;
     return true;
 }
+inline bool relaxScanPair(uint8_t *intervalBytes, const uint8_t *windowBytes) {
+    // Bluetooth Core Spec scan interval/window units are 0.625 ms slots.
+    // Relax continuous background scans (interval >= 100 ms / 160 slots, such as
+    // macOS's 30 ms / 300 ms 10% Continuity scan) to <= 5% duty cycle (at least
+    // 600 ms / 960 slots, capped at 1000 ms / 1600 slots) so Classic A2DP audio
+    // on shared-radio WCN6855 controllers is not starved by BLE scan bursts.
+    // Short foreground discovery/pairing bursts (interval < 100 ms) stay untouched.
+    const uint16_t interval = uint16_t(intervalBytes[0]) | uint16_t(intervalBytes[1]) << 8;
+    const uint16_t window = uint16_t(windowBytes[0]) | uint16_t(windowBytes[1]) << 8;
+    if (window < 4 || interval < 160 || window > interval) return false;
+    uint32_t target = uint32_t(window) * 20U;
+    if (target < 960U) target = 960U;
+    if (target > 1600U) target = 1600U;
+    if (interval >= target) return false;
+    intervalBytes[0] = uint8_t(target & 0xffU);
+    intervalBytes[1] = uint8_t((target >> 8) & 0xffU);
+    return true;
+}
+inline bool relaxScanDutyCycle(uint8_t *bytes, size_t size) {
+    if (!command(bytes, size)) return false;
+    const uint16_t op = opcode(bytes);
+    if (op == 0x200b) { // LE Set Scan Parameters
+        if (size != 10) return false;
+        return relaxScanPair(bytes + 4, bytes + 6);
+    }
+    if (op == 0x2041) { // LE Set Extended Scan Parameters
+        if (size < 6) return false;
+        const uint8_t phys = bytes[5];
+        if (!phys || (phys & ~0x05U)) return false;
+        const size_t phyCount = size_t((phys & 0x01U) != 0) + size_t((phys & 0x04U) != 0);
+        if (size != 6 + phyCount * 5) return false;
+        bool changed = false;
+        for (size_t i = 0; i < phyCount; ++i) {
+            const size_t off = 6 + i * 5;
+            if (relaxScanPair(bytes + off + 1, bytes + off + 3))
+                changed = true;
+        }
+        return changed;
+    }
+    return false;
+}
 inline bool needsScanAddress(const State &state, const uint8_t *bytes, size_t size) {
     return command(bytes, size) && opcode(bytes) == 0x200b && size == 10 && !state.scanInitialized;
 }
