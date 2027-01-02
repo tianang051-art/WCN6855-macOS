@@ -4,6 +4,21 @@ Releases are on the [Releases page](https://github.com/tianang051-art/WCN6855-ma
 
 ## Unreleased
 
+## v0.0.12 (2027-01-02)
+
+### Wi-Fi Security, Scan, AWDL & Power Management
+
+- **WPA3 SAE enforcement & EAPOL-Key length validation (from upstream `WCN7850-macOS` 1.0.0 beta 4).** Added `ieee80211_eapol_key_lengths()` to drop malformed EAPOL-Key frames before unsigned length underflow could cause out-of-bounds reads; added `ieee80211_node_sae_assoc()` to reject non-SAE auth replies, early EAPOL-Key frames before SAE acceptance, and zero-`ic_psk` fallback during WPA3 joins. Added `wifi/tests/test_sae_enforcement.py` to CI.
+- **Faster scanning with 11D stall bypass and tuned dwell/rest parameters.** `qwz_mac_11d_scan_start()` now skips the 11D offload scan stall when a country code is already active (`sc->new_alpha2`), and `qwz_wmi_start_scan_init()` tunes `dwell_time_active=30`, `dwell_time_passive=105`, `min_rest_time=25`, `max_rest_time=100`, and `WMI_SCAN_DWELL_MODE_CONSERVATIVE`.
+- **AWDL RX deduplication & `qwzcelldata` boot-arg.** Added a 64-slot / 250 ms unicast data deduplication ring (`addr2`, `tid`, `seq_ctrl`) in `qwz_mon_capture_rx_desc()` to prevent duplicate REO-exception/WBM frames from entering `awdl0`; added `qwzcelldata=0..2` boot-arg parsing in `if_qwz_pci.c`.
+- **Automatic PCIe ASPM L1 disable.** `IOPCIEDeviceWrapper` now calls `pciNub->setASPMState(this, 0)` on `start()` and wake (`setPowerState(1)`), eliminating the need for manual `pci-aspm-default` in OpenCore `DeviceProperties`.
+- **Log cleanup.** Replaced leftover `AirportWCN7850` / `WCN7850` log strings and comments with `AirportWCN6855` / `WCN6855`.
+
+### Bluetooth & Continuity (`bt1.1.1`)
+
+- **macOS 26.7.5 (`25G450`) sleep guards & peer-address (RPA) page guard support.** Audited the `25G450` x86_64 `bluetoothd` slice, added `QcaPeerAddress25G450.{S,hpp}` and `QcaSleep25G450.{S,hpp}`, and updated `QcaPageGuard.inc` so experimental.9 sleep guards (HID wake prevention & BLE idle-hold suppression) and RPA peer-address patches activate on `25G450` instead of being restricted to `25G342`.
+- **WCN6855-only Bluetooth firmware.** Trimmed `bluetooth/scripts/fetch-firmware.sh` and `bluetooth/firmware/SHA256SUMS` to bundle only WCN6855 2.0/2.1 firmware (17 images, ~498 KB kext), removing unused WCN785x (`00190200`) blobs.
+
 ## v0.0.11 (2026-12-28)
 
 ### macOS Tahoe 26.7.5 (`25G450`) Support

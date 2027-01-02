@@ -3562,6 +3562,60 @@ qwz_mon_capture_reo_mbuf(struct qwz_softc *sc, struct mbuf *m)
  * Copy a complete frame from the fixed ath11k DMA layout. The RX caller
  * keeps ownership of the mbuf, link descriptor and refill slot.
  */
+#define QWZ_MON_RX_DEDUP_SLOTS 64
+#define QWZ_MON_RX_DEDUP_NS    250000000ULL
+
+struct qwz_mon_rx_dedup_entry {
+	uint64_t ts_ns;
+	uint8_t  addr2[IEEE80211_ADDR_LEN];
+	uint16_t seq_ctrl;
+	uint8_t  tid;
+	uint8_t  valid;
+};
+
+static struct qwz_mon_rx_dedup_entry qwz_mon_rx_dedup[QWZ_MON_RX_DEDUP_SLOTS];
+static uint32_t qwz_mon_rx_dedup_idx;
+
+static int
+qwz_mon_rx_is_dup(const uint8_t *frame, size_t len)
+{
+	const struct ieee80211_frame *wh = (const struct ieee80211_frame *)frame;
+	uint16_t seq_ctrl;
+	uint8_t tid = 0;
+	uint64_t now_ns;
+	uint32_t i;
+
+	if (len < sizeof(*wh))
+		return 0;
+	/* Only deduplicate unicast data frames arriving off REO/WBM/RXDMA. */
+	if (IEEE80211_IS_MULTICAST(wh->i_addr1))
+		return 0;
+	if ((wh->i_fc[0] & IEEE80211_FC0_TYPE_MASK) != IEEE80211_FC0_TYPE_DATA)
+		return 0;
+	if ((wh->i_fc[0] & IEEE80211_FC0_SUBTYPE_QOS) &&
+	    len >= sizeof(struct ieee80211_qosframe)) {
+		const struct ieee80211_qosframe *qwh =
+		    (const struct ieee80211_qosframe *)frame;
+		tid = qwh->i_qos[0] & IEEE80211_QOS_TID;
+	}
+	seq_ctrl = le16toh(*(const uint16_t *)wh->i_seq);
+	now_ns = getnsecuptime();
+	for (i = 0; i < QWZ_MON_RX_DEDUP_SLOTS; i++) {
+		struct qwz_mon_rx_dedup_entry *e = &qwz_mon_rx_dedup[i];
+		if (e->valid && e->seq_ctrl == seq_ctrl && e->tid == tid &&
+		    memcmp(e->addr2, wh->i_addr2, IEEE80211_ADDR_LEN) == 0 &&
+		    now_ns >= e->ts_ns && (now_ns - e->ts_ns) < QWZ_MON_RX_DEDUP_NS)
+			return 1;
+	}
+	i = qwz_mon_rx_dedup_idx++ & (QWZ_MON_RX_DEDUP_SLOTS - 1);
+	qwz_mon_rx_dedup[i].ts_ns = now_ns;
+	memcpy(qwz_mon_rx_dedup[i].addr2, wh->i_addr2, IEEE80211_ADDR_LEN);
+	qwz_mon_rx_dedup[i].seq_ctrl = seq_ctrl;
+	qwz_mon_rx_dedup[i].tid = tid;
+	qwz_mon_rx_dedup[i].valid = 1;
+	return 0;
+}
+
 static int
 qwz_mon_capture_rx_desc(struct qwz_softc *sc, struct mbuf *m, uint16_t flags)
 {
@@ -3628,6 +3682,9 @@ qwz_mon_capture_rx_desc(struct qwz_softc *sc, struct mbuf *m, uint16_t flags)
 		len = hdrlen + len - decap_len;
 		flags |= QWZ_MONCAP_F_REO | QWZ_MONCAP_F_HDR_SYNTH;
 	} else
+		return 0;
+
+	if (sc->mon_coex && qwz_mon_rx_is_dup(frame, len))
 		return 0;
 
 	qwz_mon_rx_hook(sc, frame, len, flags);

@@ -5,6 +5,8 @@
 #include "QcaVerifyLayout.hpp"
 #include "QcaPeerAddress25G342.hpp"
 #include "QcaSleep25G342.hpp"
+#include "QcaPeerAddress25G450.hpp"
+#include "QcaSleep25G450.hpp"
 #include <IOKit/IOLocks.h>
 #include <kern/thread_call.h>
 #include <sys/vnode.h>
@@ -150,8 +152,40 @@ static bool qcaInstallVerifier(vnode_t vp) {
     return true;
 }
 
+static bool qcaPageGuardBuildSupported(const char *build) {
+    return build && (!strcmp(build, "25G342") || !strcmp(build, "25G450"));
+}
+
+static uint64_t qcaHelperPageOffset() {
+    return (qcaOsBuild && !strcmp(qcaOsBuild, "25G450")) ? 0xaa3000ULL : 0xaa2000ULL;
+}
+
 static void qcaApplyPeerPage(uint64_t pageOffset, uint8_t *page) {
-    // Thin-image file offsets corresponding to the checked signatures.
+    const uint64_t helperPage = qcaHelperPageOffset();
+    const bool is25G450 = (qcaOsBuild && !strcmp(qcaOsBuild, "25G450"));
+    if (is25G450) {
+        static_assert(arrsize(QcaPeerPatches25G450::offsets) == arrsize(QcaPeerPatches25G450::sites), "peer patch offsets 25G450");
+        for (size_t n = 0; n < arrsize(QcaPeerPatches25G450::sites); ++n) {
+            const auto &site = QcaPeerPatches25G450::sites[n];
+            const uint32_t siteOff = QcaPeerPatches25G450::offsets[n];
+            for (size_t i = 0; i + site.size <= 4096; ++i) {
+                if (memcmp(page+i, site.find, site.size)) continue;
+                if (pageOffset + i < siteOff) { qcaRejectPage(1, pageOffset); return; }
+                const uint64_t slice = pageOffset + i - siteOff;
+                if (slice % 4096 || slice > UINT64_MAX - (helperPage + 0x1000ULL) ||
+                    !qcaPageRecords.hold(reinterpret_cast<uintptr_t>(qcaGuardVnode), pageOffset) ||
+                    !qcaPageRecords.hold(reinterpret_cast<uintptr_t>(qcaGuardVnode), slice + helperPage)) {
+                    OSIncrementAtomic(&qcaPageRecordsFull);
+                    return;
+                }
+                memcpy(page+i, site.replace, site.size);
+                OSBitOrAtomic(uint32_t(1) << n, reinterpret_cast<volatile UInt32 *>(&qcaRpaMask));
+                break;
+            }
+        }
+        return;
+    }
+    // Thin-image file offsets corresponding to the checked signatures (25G342).
     static const uint32_t offsets[] = {0xaa2ba0,0x20c3dd,0x2234c3,0x729844,0x717012,0x7140d3,0x6d11ea,0x20dc4a};
     static_assert(arrsize(offsets) == arrsize(QcaPeerPatches::sites), "peer patch offsets");
     for (size_t n = 0; n < arrsize(QcaPeerPatches::sites); ++n) {
@@ -162,9 +196,9 @@ static void qcaApplyPeerPage(uint64_t pageOffset, uint8_t *page) {
             const uint64_t slice = pageOffset + i - offsets[n];
             // Hold the helper page's ledger slot before redirecting any call.
             // Fat Mach-O slices on this build start on a 4 KiB boundary.
-            if (slice % 4096 || slice > UINT64_MAX - 0xaa3000 ||
+            if (slice % 4096 || slice > UINT64_MAX - (helperPage + 0x1000ULL) ||
                 !qcaPageRecords.hold(reinterpret_cast<uintptr_t>(qcaGuardVnode), pageOffset) ||
-                !qcaPageRecords.hold(reinterpret_cast<uintptr_t>(qcaGuardVnode), slice+0xaa2000)) {
+                !qcaPageRecords.hold(reinterpret_cast<uintptr_t>(qcaGuardVnode), slice + helperPage)) {
                 OSIncrementAtomic(&qcaPageRecordsFull);
                 return;
             }
@@ -182,6 +216,30 @@ static void qcaApplySleepPage(uint64_t pageOffset, uint8_t *page) {
     // but never redirect a caller until that target has actually been observed.
     auto *target = OSDynamicCast(OSNumber, IORegistryEntry::getRegistryRoot()->getProperty("QcaContinuityTargetRequests"));
     if (target && target->unsigned32BitValue()) qcaSleepTargetSeen = true;
+    const uint64_t helperPage = qcaHelperPageOffset();
+    const bool is25G450 = (qcaOsBuild && !strcmp(qcaOsBuild, "25G450"));
+    if (is25G450) {
+        for (size_t n = 0; n < arrsize(QcaSleepPatches25G450::sites); ++n) {
+            if (n && !qcaSleepTargetSeen) continue;
+            if ((n == 1 && !qcaSleepHid) || (n == 2 && !qcaSleepIdle)) continue;
+            const auto &site = QcaSleepPatches25G450::sites[n];
+            for (size_t i = 0; i + site.size <= 4096; ++i) {
+                if (memcmp(page+i, site.find, site.size)) continue;
+                if (pageOffset + i < site.offset) { qcaRejectPage(1, pageOffset); return; }
+                const uint64_t slice = pageOffset + i - site.offset;
+                if (slice % 4096 || slice > UINT64_MAX - (helperPage + 0x1000ULL) ||
+                    !qcaPageRecords.hold(reinterpret_cast<uintptr_t>(qcaGuardVnode), pageOffset) ||
+                    !qcaPageRecords.hold(reinterpret_cast<uintptr_t>(qcaGuardVnode), slice + helperPage)) {
+                    OSIncrementAtomic(&qcaPageRecordsFull);
+                    return;
+                }
+                memcpy(page+i, site.replace, site.size);
+                OSBitOrAtomic(uint32_t(1) << n, reinterpret_cast<volatile UInt32 *>(&qcaSleepMask));
+                break;
+            }
+        }
+        return;
+    }
     for (size_t n = 0; n < arrsize(QcaSleepPatches::sites); ++n) {
         if (n && !qcaSleepTargetSeen) continue;
         if ((n == 1 && !qcaSleepHid) || (n == 2 && !qcaSleepIdle)) continue;
@@ -190,9 +248,9 @@ static void qcaApplySleepPage(uint64_t pageOffset, uint8_t *page) {
             if (memcmp(page+i, site.find, site.size)) continue;
             if (pageOffset + i < site.offset) { qcaRejectPage(1, pageOffset); return; }
             const uint64_t slice = pageOffset + i - site.offset;
-            if (slice % 4096 || slice > UINT64_MAX - 0xaa3000 ||
+            if (slice % 4096 || slice > UINT64_MAX - (helperPage + 0x1000ULL) ||
                 !qcaPageRecords.hold(reinterpret_cast<uintptr_t>(qcaGuardVnode), pageOffset) ||
-                !qcaPageRecords.hold(reinterpret_cast<uintptr_t>(qcaGuardVnode), slice+0xaa2000)) {
+                !qcaPageRecords.hold(reinterpret_cast<uintptr_t>(qcaGuardVnode), slice + helperPage)) {
                 OSIncrementAtomic(&qcaPageRecordsFull);
                 return;
             }
@@ -207,7 +265,7 @@ static bool qcaGuardValidate(vnode_t vp, memory_object_t pager, memory_object_of
     const void *data, int *validated, int *tainted, int *nx, QcaNativeValidate native,
     void (*patchExisting)(const void *, const char *), const char *path) {
     if (!qcaGuardRequested || !data || !validated || !tainted || !qcaOsBuild ||
-        strcmp(qcaOsBuild, "25G342") ||
+        !qcaPageGuardBuildSupported(qcaOsBuild) ||
         !QcaBluetooth::allowed(QcaBluetooth::buildGate(version, qcaOsBuild))) return false;
     auto *hook = OSDynamicCast(OSNumber, IORegistryEntry::getRegistryRoot()->getProperty("QcaContinuityHciHookRouted"));
     if (!hook || hook->unsigned32BitValue() != 1) return false;

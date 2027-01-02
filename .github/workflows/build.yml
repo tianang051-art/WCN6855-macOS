@@ -54,6 +54,7 @@ jobs:
         timeout-minutes: 5
         run: |
           python3 -u wifi/tests/test_qwz_hardening.py
+          python3 -u wifi/tests/test_sae_enforcement.py
           python3 -u wifi/tools/abi/kpi-check.py \
             --allow-opencore _ifnet_allocate_extended,_ifnet_set_delegate,_thread_call_cancel_wait \
             wifi/build/AirportWCN6855.kext wifi/build/QwzMac.kext

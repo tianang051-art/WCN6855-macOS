@@ -254,7 +254,7 @@ awdl_create(const uint8_t *mac)
 
 		if (ifnet_find_by_name("awdl0", &existing) == 0) {
 			ifnet_release(existing);
-			printf("qwz: awdl0: refused: an interface named awdl0 exists (the AirportWCN7850 AWDL kext owns awdl0)\n");
+			printf("qwz: awdl0: refused: an interface named awdl0 exists (the AirportWCN6855 AWDL kext owns awdl0)\n");
 			return EEXIST;
 		}
 	}

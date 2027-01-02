@@ -1097,6 +1097,19 @@ unsupported_wcn6855_soc:
 		}
 	}
 
+	{
+		int celldata = 0;
+		if (PE_parse_boot_argn("qwzcelldata", &celldata, sizeof(celldata))) {
+			if (celldata < 0)
+				celldata = 0;
+			else if (celldata > 2)
+				celldata = 2;
+			qwz_celldata = celldata;
+			qwz_log("qwz: awdl: qwzcelldata=%d from boot-args\n",
+			    qwz_celldata);
+		}
+	}
+
 	ic->ic_sup_rates[IEEE80211_MODE_11A] = ieee80211_std_rateset_11a;
 	ic->ic_sup_rates[IEEE80211_MODE_11B] = ieee80211_std_rateset_11b;
 	ic->ic_sup_rates[IEEE80211_MODE_11G] = ieee80211_std_rateset_11g;

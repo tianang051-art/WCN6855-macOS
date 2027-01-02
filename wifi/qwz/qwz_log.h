@@ -22,7 +22,7 @@ int	qwz_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 int	qwz_logc(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 int	qwz_vlog(const char *fmt, va_list ap) __attribute__((format(printf, 1, 0)));
 
-/* Where QwzMacLog/QwzMacStage are published: the WCN7850's IOPCIDevice. */
+/* Where QwzMacLog/QwzMacStage are published: the WCN6855's IOPCIDevice. */
 void	qwz_log_set_target(IOService *);
 /* Records the current stage and republishes the log. */
 void	qwz_log_stage(const char *stage);

@@ -71,11 +71,11 @@ probe(IOService *provider, SInt32 *score)
     if (!device)
         return NULL;
     qwz_log_set_target(device);	/* QwzMacLog/QwzMacStage on the PCI device, as the HeliPort build */
-    qwz_log_stage("probe (AirportWCN7850)");
+    qwz_log_stage("probe (AirportWCN6855)");
     {
         int off = 0;
         if (PE_parse_boot_argn("-qwzoff", &off, sizeof(off))) {
-            IOLog("qwz: AirportWCN7850 disabled by the -qwzoff boot-arg\n");
+            IOLog("qwz: AirportWCN6855 disabled by the -qwzoff boot-arg\n");
             return NULL;
         }
     }
@@ -111,6 +111,12 @@ start(IOService *provider)
         return false;
     }
     IOLog("%s::super start succeed\n", getName());
+    /* Keep PCIe ASPM disabled via IOPCIFamily so idle/display sleep does not drop the link. */
+    if (pciNub) {
+        IOReturn aspmRet = pciNub->setASPMState(this, 0);
+        qwz_log("qwz: AirportWCN6855: disabled PCIe ASPM via IOPCIFamily (ret=0x%x)\n",
+            (unsigned int)aspmRet);
+    }
     /* debug.qwz.publish/logfile/stage/debug as in QwzMac.kext; start has no bring-up to rerun here. */
     qwz_sysctl_register(NULL, NULL);
     UInt8 builtIn = 0;
@@ -135,7 +141,7 @@ start(IOService *provider)
         thread_call_t tc = thread_call_allocate(&IOPCIEDeviceWrapper::delayedRegister, this);
         if (tc != NULL) {
             uint64_t deadline;
-            qwz_log("qwz: AirportWCN7850: Wi-Fi layer start delayed by %u s\n", delay);
+            qwz_log("qwz: AirportWCN6855: Wi-Fi layer start delayed by %u s\n", delay);
             retain();
             clock_interval_to_deadline(delay, kSecondScale, &deadline);
             thread_call_enter_delayed(tc, deadline);
@@ -152,7 +158,7 @@ delayedRegister(thread_call_param_t owner, thread_call_param_t)
     IOPCIEDeviceWrapper *self = (IOPCIEDeviceWrapper *)owner;
 
     qwz_log_file_begin();
-    qwz_log("qwz: ==== AirportWCN7850: registering the PCI wrapper (Wi-Fi layer matches now) ====\n");
+    qwz_log("qwz: ==== AirportWCN6855: registering the PCI wrapper (Wi-Fi layer matches now) ====\n");
     self->registerService();
     self->release();
 }
@@ -190,5 +196,8 @@ stop(IOService *provider)
 IOReturn IOPCIEDeviceWrapper::
 setPowerState(unsigned long powerStateOrdinal, IOService *whatDevice)
 {
+    if (powerStateOrdinal == 1 && pciNub) {
+        pciNub->setASPMState(this, 0);
+    }
     return IOPMAckImplied;
 }

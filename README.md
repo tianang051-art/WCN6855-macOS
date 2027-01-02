@@ -69,10 +69,9 @@ itlwm_cc=US itlwm_he=1 -itlwmwpa3 -btlfxboardid -btlfxlemask -qcaadv -qwzawdlnat
 
 Replace `US` with your two-letter country code (e.g. `CN`, `DE`, `JP`). Note that AirDrop uses channel 149, which macOS restricts in some regions.
 
-4. Add `DeviceProperties` for your Wi-Fi PCIe path (e.g. `PciRoot(0x0)/Pci(0x2,0x2)/Pci(0x0,0x0)`). `model` and `device_type` are cosmetic; `pci-aspm-default` is recommended — without it macOS enables ASPM L1 on the link, and the link drops during idle and display sleep:
+4. *(Optional)* Add `DeviceProperties` for your Wi-Fi PCIe path (e.g. `PciRoot(0x0)/Pci(0x2,0x2)/Pci(0x0,0x0)`). `model` and `device_type` are cosmetic; `AirportWCN6855.kext` now disables PCIe ASPM automatically via `IOPCIFamily` on start and wake, so `pci-aspm-default` is no longer required:
    - `model` (`String`): `Qualcomm FastConnect 6900 (WCN6855)`
    - `device_type` (`String`): `Network controller`
-   - `pci-aspm-default` (`Data`): `<00000000>`
 5. Make sure your Bluetooth USB port is mapped within macOS's 15-port USB limit.
 6. Reboot.
 
@@ -95,6 +94,7 @@ Replace `US` with your two-letter country code (e.g. `CN`, `DE`, `JP`). Note tha
 | `-itlawdlelicit` | Populate peer fields in AWDL sync frames so nearby devices respond |
 | `qwzawdlsamechan=2` | Start the AirDrop radio on the Wi-Fi channel (44/149) instead of beside it on 149; part of the verified configuration, see [boot-arguments.md](docs/boot-arguments.md) |
 | `-itlawdlhideinfra` | Test flag (#24): strip the infrastructure fields from AWDL Data Path State TLVs; part of the verified configuration, see [boot-arguments.md](docs/boot-arguments.md) |
+| `qwzcelldata=N` | Optional (`0..2`, default `0`): route unicast AirDrop TX frames through the firmware data path (`1` = 802.11a, `2` = 802.11n 2x2) instead of the management path; also controllable live via `debug.qwz.celldata` |
 
 Without the five AirDrop flags (`-qwzawdlnative` … `-itlawdlelicit`), `AirportWCN6855.kext` operates as a plain native Wi-Fi 6 + WPA3 driver.
 

@@ -25524,10 +25524,15 @@ qwz_mac_11d_scan_start(struct qwz_softc *sc, struct qwz_vif *arvif)
 #endif
 	DNPRINTF(QWZ_D_MAC, "%s: vdev id for 11d scan %d\n", __func__,
 	    sc->vdev_id_11d_scan);
-#if 0
-	if (ar->regdom_set_by_user)
+	/*
+	 * WCN6855: skip per-scan 11D offload stall when a country code has
+	 * already been applied (e.g. via itlwm_cc=XX), matching Ath12kWifi.
+	 */
+	if (sc->new_alpha2[0] != '\0') {
+		sc->state_11d = ATH11K_11D_IDLE;
+		sc->completed_11d_scan = 1;
 		goto fin;
-#endif
+	}
 	if (sc->vdev_id_11d_scan != QWZ_11D_INVALID_VDEV_ID)
 		goto fin;
 
@@ -27064,13 +27069,15 @@ qwz_wmi_start_scan_init(struct qwz_softc *sc, struct scan_req_params *arg)
 		arg->scan_priority = WMI_SCAN_PRIORITY_MEDIUM;
 	else
 		arg->scan_priority = WMI_SCAN_PRIORITY_LOW;
-	arg->dwell_time_active = 40;
+	arg->dwell_time_active = 30;
 	arg->dwell_time_active_2g = 0;
-	arg->dwell_time_passive = 110;
+	arg->dwell_time_passive = 105;
 	arg->dwell_time_active_6g = 40;
 	arg->dwell_time_passive_6g = 30;
-	arg->min_rest_time = 30;
-	arg->max_rest_time = 200;
+	arg->min_rest_time = 25;
+	arg->max_rest_time = 100;
+	arg->adaptive_dwell_time_mode =
+	    (enum scan_dwelltime_adaptive_mode)WMI_SCAN_DWELL_MODE_CONSERVATIVE;
 	arg->repeat_probe_time = 0;
 	arg->probe_spacing_time = 0;
 	arg->idle_time = 0;

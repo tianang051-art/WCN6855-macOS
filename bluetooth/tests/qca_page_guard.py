@@ -25,6 +25,8 @@ prelude = r'''
 #include "QcaValidatedPages.hpp"
 #include "QcaPeerAddress25G342.hpp"
 #include "QcaSleep25G342.hpp"
+#include "QcaPeerAddress25G450.hpp"
+#include "QcaSleep25G450.hpp"
 #include "QcaBluetoothHci.hpp"
 #include <array>
 #include <atomic>
@@ -192,6 +194,7 @@ int main(){
 with tempfile.TemporaryDirectory(prefix='qca-guard-test-') as tmp:
     cpp=Path(tmp)/'test.cpp';exe=Path(tmp)/'test'
     cpp.write_text(prelude+'\n'+function('qcaRejectPage')+'\n'+function('qcaVerifyFileBlock')+'\n'+
+                   function('qcaPageGuardBuildSupported')+'\n'+function('qcaHelperPageOffset')+'\n'+
                    function('qcaApplyPeerPage')+'\n'+function('qcaApplySleepPage')+'\n'+
                    function('qcaGuardValidate')+'\n'+main)
     subprocess.run(['xcrun','clang++','-std=c++14','-Wall','-Wextra','-Werror',
