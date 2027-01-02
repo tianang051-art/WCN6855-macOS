@@ -1513,6 +1513,15 @@ ieee80211_end_scan(struct _ifnet *ifp)
                   ic->ic_state == IEEE80211_S_RUN);
     int roamscan = bgscan &&
                 (ic->ic_flags & IEEE80211_F_DISABLE_BG_AUTO_CONNECT) == 0;
+
+    /*
+     * A background scan launched in RUN can finish after the station has
+     * already left RUN (e.g. deauth/link-down into SCAN). In that case
+     * `bgscan` above is 0 so the bgscan cleanup branch never runs; clear
+     * the stale flags here so WCL scans are never wedged on F_BGSCAN.
+     */
+    if (ic->ic_state != IEEE80211_S_RUN && (ic->ic_flags & IEEE80211_F_BGSCAN))
+        ic->ic_flags &= ~(IEEE80211_F_BGSCAN | IEEE80211_F_DISABLE_BG_AUTO_CONNECT);
     
     if (ic->ic_event_handler)
         (*ic->ic_event_handler)(ic, IEEE80211_EVT_SCAN_DONE, NULL);

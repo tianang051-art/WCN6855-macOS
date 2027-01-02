@@ -392,6 +392,11 @@ IOReturn AirportItlwmSkywalkInterface::beginWCLScan(apple80211ScanRequest *reque
     scanDecoded = true;
     ieee80211com *ic = fHalService->get80211Controller();
     // S2: the same gates as the statements below, in the same order; each logs its outcome and only the first one that holds is reached.
+    if (ic->ic_state != IEEE80211_S_RUN && (ic->ic_flags & IEEE80211_F_BGSCAN)) {
+        ic->ic_flags &= ~(IEEE80211_F_BGSCAN | IEEE80211_F_DISABLE_BG_AUTO_CONNECT);
+        qwz_log("airport: WCL cleared stale F_BGSCAN outside RUN (state %d idle %d)\n",
+            int(ic->ic_state), int(ic->ic_wcl_scan_idle));
+    }
     if (!(ic->ic_if.if_flags & IFF_RUNNING))
         scanLog("NotReady", "interface not running");
     else if (scanPending)
